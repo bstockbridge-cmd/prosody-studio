@@ -57,9 +57,9 @@ export const TopNav: React.FC<TopNavProps> = ({
 }) => {
   return (
     <header className="no-print sticky top-0 z-40 w-full border-b border-gray-200/80 dark:border-white/10 bg-white/85 dark:bg-[#121216]/90 backdrop-blur-xl transition-colors duration-300">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="max-w-[1760px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-2.5 xl:py-3.5 flex flex-wrap items-center justify-between gap-3 xl:gap-6">
         {/* Brand & Library */}
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 xl:gap-4 min-w-0">
           <div className="flex items-center gap-2.5 shrink-0">
             <img
               src="https://storage.googleapis.com/ai-studio-bucket-162400446775-asia-southeast1/site_logo.svg"
@@ -98,7 +98,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             onChange={(e) => onRenameTitle(e.target.value)}
             placeholder="Untitled Script"
             title="Click to rename active script"
-            className="hidden xl:block w-44 px-2.5 py-1 text-xs font-semibold rounded-lg bg-transparent hover:bg-gray-100 dark:hover:bg-white/5 focus:bg-white dark:focus:bg-[#1a1a20] border border-transparent focus:border-amber-500/60 text-gray-800 dark:text-gray-100 outline-none truncate transition-colors"
+            className="hidden xl:block w-60 2xl:w-72 px-3 py-1.5 text-xs font-semibold rounded-lg bg-transparent hover:bg-gray-100 dark:hover:bg-white/5 focus:bg-white dark:focus:bg-[#1a1a20] border border-transparent focus:border-amber-500/60 text-gray-800 dark:text-gray-100 outline-none truncate transition-colors"
           />
 
           <button
@@ -120,7 +120,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           <button
             type="button"
             onClick={() => onNavigateStage('setup')}
-            className={`flex-1 lg:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            className={`flex-1 lg:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 xl:px-5 py-1.5 xl:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
               stage === 'setup'
                 ? 'bg-white dark:bg-[#1e1e24] text-gray-900 dark:text-white shadow-sm border border-gray-200/80 dark:border-white/10'
                 : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
@@ -134,7 +134,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             type="button"
             onClick={() => hasScript && onNavigateStage('studio')}
             disabled={!hasScript}
-            className={`flex-1 lg:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`flex-1 lg:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 xl:px-5 py-1.5 xl:py-2 rounded-lg text-xs font-bold transition-all ${
               !hasScript
                 ? 'opacity-40 cursor-not-allowed text-gray-400 dark:text-gray-600'
                 : stage === 'studio'
@@ -150,7 +150,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             type="button"
             onClick={() => hasScript && onNavigateStage('prompter')}
             disabled={!hasScript}
-            className={`flex-1 lg:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`flex-1 lg:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-4 xl:px-5 py-1.5 xl:py-2 rounded-lg text-xs font-bold transition-all ${
               !hasScript
                 ? 'opacity-40 cursor-not-allowed text-gray-400 dark:text-gray-600'
                 : stage === 'prompter'
@@ -164,7 +164,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         </nav>
 
         {/* Right Utility Cluster */}
-        <div className="flex items-center gap-1.5 sm:gap-2 order-2 lg:order-3">
+        <div className="flex items-center gap-1.5 sm:gap-2 xl:gap-3 order-2 lg:order-3">
           {saveToast && (
             <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
               Saved

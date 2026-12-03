@@ -98,10 +98,10 @@ export const PracticeRecorderBar: React.FC<PracticeRecorderBarProps> = ({
     <div className="no-print space-y-2.5">
       <div
         className={`bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl shadow-sm transition-colors ${
-          compact ? 'px-3 py-2' : 'px-4 py-3'
+          compact ? 'px-3 py-2' : 'px-4 py-3 xl:px-6 xl:py-4'
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 xl:gap-4">
           {/* Left: Record Control + Live Meter + Take Pills */}
           <div className="flex flex-wrap items-center gap-2.5">
             <button
@@ -177,7 +177,7 @@ export const PracticeRecorderBar: React.FC<PracticeRecorderBarProps> = ({
                 onPlay={(e) => {
                   e.currentTarget.playbackRate = takePlaybackRate;
                 }}
-                className="h-8 w-44 sm:w-52 dark:opacity-85"
+                className="h-8 w-44 sm:w-52 xl:w-64 dark:opacity-85"
               />
 
               <div className="hidden sm:flex items-center bg-gray-100 dark:bg-white/5 rounded-lg p-0.5 border border-gray-200 dark:border-white/10">
@@ -274,7 +274,7 @@ export const PracticeRecorderBar: React.FC<PracticeRecorderBarProps> = ({
       {/* Post-Take Delivery Check Panel */}
       {analysis && !isRecording && (
         <div className="bg-white dark:bg-[#141418] border border-emerald-200 dark:border-emerald-500/30 rounded-2xl shadow-sm overflow-hidden">
-          <div className="px-4 py-2.5 bg-emerald-50/70 dark:bg-emerald-950/25 border-b border-emerald-200/70 dark:border-emerald-500/20 flex flex-wrap items-center justify-between gap-2">
+          <div className="px-4 xl:px-6 py-2.5 xl:py-3 bg-emerald-50/70 dark:bg-emerald-950/25 border-b border-emerald-200/70 dark:border-emerald-500/20 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <span className="font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
                 <BarChart3 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />

@@ -64,10 +64,14 @@ export const ProsodyCanvas: React.FC<ProsodyCanvasProps> = React.memo(({
   let textChunkCounter = 0;
 
   return (
-    <div className="print-canvas bg-white dark:bg-[#141418] p-6 sm:p-10 md:p-14 rounded-3xl shadow-sm border border-gray-200 dark:border-white/10 min-h-[580px] overflow-hidden transition-colors duration-300">
+    <div className="print-canvas bg-white dark:bg-[#141418] p-6 sm:p-10 md:p-14 xl:p-16 2xl:p-20 rounded-3xl shadow-sm border border-gray-200 dark:border-white/10 min-h-[580px] overflow-hidden transition-colors duration-300">
       <div
         id="pdf-content"
-        className="text-gray-800 dark:text-gray-200 font-serif bg-white dark:bg-[#141418] px-2 max-w-4xl mx-auto transition-colors duration-300 leading-[2.4]"
+        className={`text-gray-800 dark:text-gray-200 font-serif bg-white dark:bg-[#141418] mx-auto transition-colors duration-300 leading-[2.4] ${
+          isGeneratingPDF
+            ? 'max-w-4xl px-2'
+            : `max-w-4xl xl:max-w-5xl ${activeTedTalk ? 'pl-10 sm:pl-12 pr-2' : 'px-2'}`
+        }`}
         style={{
           overflowWrap: 'break-word',
           fontSize: isGeneratingPDF ? '1.35rem' : `${(1.32 * canvasFontScale).toFixed(2)}rem`,
@@ -106,7 +110,7 @@ export const ProsodyCanvas: React.FC<ProsodyCanvasProps> = React.memo(({
               }`}
             >
               {activeTedTalk && (
-                <div className="no-print absolute -left-11 top-2 flex flex-col items-center gap-1 opacity-65 group-hover:opacity-100 transition-opacity">
+                <div className="no-print absolute -left-10 top-2 flex flex-col items-center gap-1 opacity-65 group-hover:opacity-100 transition-opacity">
                   <button
                     type="button"
                     onClick={() => onSeekVideo(chunkIndex)}

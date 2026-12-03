@@ -156,10 +156,10 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
   };
 
   return (
-    <div className="no-print sticky top-[57px] z-30 bg-white/90 dark:bg-[#141418]/95 backdrop-blur-xl border-b border-gray-200 dark:border-white/10 shadow-xs transition-colors duration-300">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 space-y-2.5">
+    <div className="no-print sticky top-[57px] xl:top-[69px] z-30 bg-white/90 dark:bg-[#141418]/95 backdrop-blur-xl border-b border-gray-200 dark:border-white/10 shadow-xs transition-colors duration-300">
+      <div className="max-w-[1760px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-2.5 xl:py-3.5 space-y-2.5 xl:space-y-3">
         {/* Primary Studio Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 xl:gap-4">
           {/* Mode Tabs */}
           <div className="flex items-center bg-gray-100 dark:bg-[#0b0b0e] p-1 rounded-xl border border-gray-200 dark:border-white/10">
             <button
@@ -445,11 +445,11 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
 
         {/* Collapsible 3-Card Legend Guide */}
         {isControlsVisible && isLegendVisible && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2 pb-1">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 xl:gap-5 pt-2 pb-1">
             {/* Intonation Guide */}
             <div
               onClick={() => onChangeTool('intonation')}
-              className={`cursor-pointer p-3.5 rounded-xl border transition-all relative ${
+              className={`cursor-pointer p-3.5 xl:p-4 rounded-xl border transition-all relative ${
                 activeTool === 'intonation'
                   ? 'bg-blue-50/80 dark:bg-blue-950/25 border-blue-300 dark:border-blue-700/50 ring-1 ring-blue-500/40'
                   : 'bg-gray-50/70 dark:bg-white/[0.02] border-gray-200 dark:border-white/10 opacity-65 hover:opacity-100'

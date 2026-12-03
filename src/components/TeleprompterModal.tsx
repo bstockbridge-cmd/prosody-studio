@@ -48,8 +48,8 @@ interface TeleprompterModalProps {
 
 const WIDTH_CLASS: Record<PrompterWidth, string> = {
   narrow: 'max-w-2xl',
-  standard: 'max-w-4xl',
-  wide: 'max-w-6xl',
+  standard: 'max-w-4xl xl:max-w-5xl',
+  wide: 'max-w-6xl xl:max-w-7xl',
 };
 
 const FONT_SIZE_PRESETS = [
@@ -207,7 +207,7 @@ export const TeleprompterModal: React.FC<TeleprompterModalProps> = ({
   return (
     <div className="no-print fixed inset-0 z-50 bg-white dark:bg-[#0b0b0e] flex flex-col font-sans transition-colors duration-300">
       {/* Top Pro Teleprompter Bar */}
-      <div className="bg-white/95 dark:bg-[#141418]/95 backdrop-blur-md border-b border-gray-200 dark:border-white/10 text-gray-900 dark:text-gray-100 px-3 sm:px-5 py-3 flex flex-col gap-2.5 shadow-sm z-20 sticky top-0">
+      <div className="bg-white/95 dark:bg-[#141418]/95 backdrop-blur-md border-b border-gray-200 dark:border-white/10 text-gray-900 dark:text-gray-100 px-3 sm:px-5 xl:px-8 py-3 xl:py-3.5 flex flex-col gap-2.5 shadow-sm z-20 sticky top-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Left: Exit & Shortcuts */}
           <div className="flex items-center gap-3">

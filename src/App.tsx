@@ -2473,7 +2473,7 @@ export default function App() {
             isDarkMode={isDarkMode}
           />
 
-          <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 space-y-5 flex-1">
+          <div className="max-w-[1760px] w-full mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-5 xl:py-8 space-y-5 xl:space-y-7 flex-1">
             {/* Multi-Take Recorder & Delivery Check */}
             <PracticeRecorderBar
               isRecording={isRecording}
@@ -2495,7 +2495,7 @@ export default function App() {
             <div
               className={
                 showDockedSplit
-                  ? 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start'
+                  ? 'grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-10 2xl:gap-12 items-start'
                   : 'space-y-6'
               }
             >
@@ -2545,7 +2545,7 @@ export default function App() {
                 </div>
               )}
 
-              <div className={showDockedSplit ? 'lg:col-span-8' : 'w-full'}>
+              <div className={showDockedSplit ? 'lg:col-span-8' : 'w-full xl:max-w-[1400px] xl:mx-auto'}>
                 <ProsodyCanvas
                   parsedChunks={parsedChunks}
                   totalWords={totalWords}

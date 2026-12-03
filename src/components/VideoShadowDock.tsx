@@ -267,7 +267,7 @@ export const VideoShadowDock: React.FC<VideoShadowDockProps> = ({
   };
 
   const renderTransport = () => (
-    <div className="p-2.5 bg-gray-50 dark:bg-[#18181f] border-t border-gray-200 dark:border-white/10 space-y-2">
+    <div className="p-2.5 xl:p-3.5 bg-gray-50 dark:bg-[#18181f] border-t border-gray-200 dark:border-white/10 space-y-2 xl:space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1">
           <button
@@ -461,7 +461,7 @@ export const VideoShadowDock: React.FC<VideoShadowDockProps> = ({
   }
 
   return (
-    <div className="no-print bg-white dark:bg-[#141418] rounded-2xl overflow-hidden shadow-lg border border-gray-200 dark:border-white/10 sticky top-36">
+    <div className="no-print bg-white dark:bg-[#141418] rounded-2xl overflow-hidden shadow-lg border border-gray-200 dark:border-white/10 sticky top-36 xl:top-44">
       {headerBar(false)}
       {renderPlayerSurface()}
       {renderAudioSyncBar()}

@@ -137,11 +137,12 @@ export const SetupView: React.FC<SetupViewProps> = ({
   };
 
   return (
-    <div className="no-print max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-4">
-      {/* Source Intake Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+    <div className="no-print max-w-6xl xl:max-w-[1760px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-5 sm:py-7 xl:py-9">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-8 2xl:gap-10 xl:items-start">
+      {/* Source Intake Cards (Top strip on mobile/tablet, Sticky left rail on desktop) */}
+      <div className="xl:col-span-4 xl:sticky xl:top-24 grid grid-cols-1 lg:grid-cols-12 xl:grid-cols-1 gap-3.5 xl:gap-5">
         {/* Card 1: YouTube / TED Import */}
-        <div className="lg:col-span-5 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
+        <div className="lg:col-span-5 xl:col-span-1 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl p-4 xl:p-5 shadow-sm flex flex-col justify-between gap-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
@@ -248,7 +249,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
         </div>
 
         {/* Card 2: Connected Speech Scenario Generator */}
-        <div className="lg:col-span-4 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
+        <div className="lg:col-span-4 xl:col-span-1 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl p-4 xl:p-5 shadow-sm flex flex-col justify-between gap-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
@@ -300,7 +301,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
         </div>
 
         {/* Card 3: Voice Dictation */}
-        <div className="lg:col-span-3 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
+        <div className="lg:col-span-3 xl:col-span-1 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl p-4 xl:p-5 shadow-sm flex flex-col justify-between gap-3.5">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
@@ -375,9 +376,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
       </div>
 
       {/* Main Script Editor Card */}
-      <div className="bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl shadow-xl overflow-hidden flex flex-col min-h-[520px]">
+      <div className="xl:col-span-8 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl shadow-xl overflow-hidden flex flex-col min-h-[520px] xl:min-h-[calc(100vh-10.5rem)]">
         {/* AI Polish & Status Sub-bar */}
-        <div className="px-4 sm:px-6 py-3 bg-gray-50/80 dark:bg-[#1a1a20] border-b border-gray-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="px-4 sm:px-6 xl:px-8 py-3 xl:py-4 bg-gray-50/80 dark:bg-[#1a1a20] border-b border-gray-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2.5 xl:gap-4">
           <div className="flex flex-wrap items-center gap-2">
             <ProviderSelector<AiTextProvider>
               options={['auto', 'groq', 'gemini']}
@@ -583,14 +584,14 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
         {/* Authoring Textarea */}
         <textarea
-          className="flex-1 w-full px-4 sm:px-6 py-4 bg-transparent text-gray-900 dark:text-gray-100 font-serif text-lg md:text-xl leading-relaxed resize-none outline-none placeholder-gray-400 dark:placeholder-gray-600 min-h-[340px]"
+          className="flex-1 w-full px-4 sm:px-6 xl:px-10 py-4 xl:py-7 bg-transparent text-gray-900 dark:text-gray-100 font-serif text-lg md:text-xl xl:text-[1.3rem] leading-relaxed xl:leading-[1.85] resize-none outline-none placeholder-gray-400 dark:placeholder-gray-600 min-h-[340px]"
           placeholder="Paste a speech, import a YouTube or TED Talk above, generate a connected speech drill, or dictate directly into your microphone..."
           value={inputText}
           onChange={(e) => onChangeInputText(e.target.value)}
         />
 
         {/* Footer CTA */}
-        <div className="px-4 sm:px-6 py-3.5 bg-gray-50 dark:bg-[#1a1a20] border-t border-gray-200 dark:border-white/10 flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 xl:px-8 py-3.5 xl:py-4 bg-gray-50 dark:bg-[#1a1a20] border-t border-gray-200 dark:border-white/10 flex items-center justify-between gap-3">
           <div>
             {inputText.trim() ? (
               <button
@@ -618,6 +619,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
+      </div>
       </div>
     </div>
   );
