@@ -1,0 +1,10 @@
+{
+  "name": "Elite Speech Studio App",
+  "description": "Practice your presentation, speech or interview scripts by marking up stress, intonation, and pursuasive pacing, then play back recordings to refine delivery and improve public speaking.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

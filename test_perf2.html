@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<style>
+  body { font-family: sans-serif; padding: 20px; font-size: 1.35rem; line-height: 2.4; }
+  .phoneme { font-size: 11px; color: gray; }
+  .word-style { background: rgba(59, 130, 246, 0.25); color: #1e3a8a; padding: 0px 3px; border-radius: 4px; }
+  
+  .l2 { position: relative; display: inline-block; text-align: center; margin-right: 10px; }
+  .l2 .phoneme { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+
+</style>
+</head>
+<body>
+  <div id="capture-l2"></div>
+  <script>
+    function generate(type) {
+      let html = '';
+      for(let i=0; i<1000; i++) {
+        if (type === 'l2') html += `<span class="l2"><span class="phoneme">/həˈloʊ/</span><span class="word-style">Hello</span></span>`;
+      }
+      return html;
+    }
+    
+    document.getElementById('capture-l2').innerHTML = generate('l2');
+
+    async function testPerf() {
+      console.log("Testing L2 (Abs)");
+      let start = Date.now();
+      await html2canvas(document.getElementById('capture-l2'));
+      console.log("L2 took", Date.now() - start, "ms");
+    }
+  </script>
+</body>
+</html>

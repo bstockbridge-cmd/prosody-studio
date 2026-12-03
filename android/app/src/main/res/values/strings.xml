@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Elite Speech Studio</string>
+    <string name="title_activity_main">Elite Speech Studio</string>
+    <string name="package_name">com.elitespeech.studio</string>
+    <string name="custom_url_scheme">com.elitespeech.studio</string>
+</resources>

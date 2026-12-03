@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<style>
+  .word-container {
+    display: inline-block;
+    vertical-align: baseline;
+    text-align: center;
+    margin: 0 4px;
+    background: #eee;
+  }
+  .phoneme {
+    display: block;
+    font-size: 11px;
+    margin-bottom: 2px;
+    white-space: nowrap;
+    color: red;
+  }
+  .word-style {
+    display: inline-block;
+    background: yellow;
+    padding: 2px 4px;
+    border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+  <div id="capture" style="padding: 20px; font-size: 24px; line-height: 2;">
+    <span class="word-container">
+      <span class="phoneme">/həˈloʊ/</span>
+      <span class="word-style">Hello</span>
+    </span>
+    <span class="word-container">
+      <span class="word-style">World</span>
+    </span>
+  </div>
+  <button onclick="run()">Capture</button>
+  <div id="output"></div>
+  <script>
+    function run() {
+      html2canvas(document.getElementById('capture')).then(canvas => {
+        document.getElementById('output').appendChild(canvas);
+        console.log("Done");
+      });
+    }
+  </script>
+</body>
+</html>
