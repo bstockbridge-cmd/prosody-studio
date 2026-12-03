@@ -461,7 +461,7 @@ export const VideoShadowDock: React.FC<VideoShadowDockProps> = ({
   }
 
   return (
-    <div className="no-print bg-white dark:bg-[#141418] rounded-2xl overflow-hidden shadow-lg border border-gray-200 dark:border-white/10 sticky top-36 xl:top-44">
+    <div className="no-print bg-white dark:bg-[#141418] rounded-2xl overflow-hidden shadow-xl border border-gray-200 dark:border-white/10">
       {headerBar(false)}
       {renderPlayerSurface()}
       {renderAudioSyncBar()}

@@ -33,6 +33,7 @@ interface TopNavProps {
   onPrintPdf: () => void;
   isGeneratingPDF: boolean;
   pdfProgress: { current: number; total: number };
+  headerRef?: React.RefObject<HTMLElement | null>;
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -54,9 +55,13 @@ export const TopNav: React.FC<TopNavProps> = ({
   onPrintPdf,
   isGeneratingPDF,
   pdfProgress,
+  headerRef,
 }) => {
   return (
-    <header className="no-print sticky top-0 z-40 w-full border-b border-gray-200/80 dark:border-white/10 bg-white/85 dark:bg-[#121216]/90 backdrop-blur-xl transition-colors duration-300">
+    <header
+      ref={headerRef}
+      className="no-print sticky top-0 z-40 w-full border-b border-gray-200/80 dark:border-white/10 bg-white/85 dark:bg-[#121216]/90 backdrop-blur-xl transition-colors duration-300"
+    >
       <div className="max-w-[1760px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-2.5 xl:py-3.5 flex flex-wrap items-center justify-between gap-3 xl:gap-6">
         {/* Brand & Library */}
         <div className="flex items-center gap-2.5 sm:gap-3 xl:gap-4 min-w-0">

@@ -2324,7 +2324,36 @@ export default function App() {
     });
   };
 
-  // ── DERIVED METRICS ─────────────────────────────────────────────────────
+  // ── DERIVED METRICS & STICKY VIDEO MEASUREMENTS ─────────────────────────
+  const topNavRef = useRef<HTMLElement | null>(null);
+  const studioToolbarRef = useRef<HTMLDivElement | null>(null);
+  const [topNavHeight, setTopNavHeight] = useState<number>(60);
+  const [videoStickyTop, setVideoStickyTop] = useState<number>(180);
+
+  useEffect(() => {
+    const measureStickyOffsets = () => {
+      const navH = topNavRef.current?.offsetHeight || 60;
+      const barH = stage === 'studio' ? studioToolbarRef.current?.offsetHeight || 0 : 0;
+      setTopNavHeight(navH);
+      setVideoStickyTop(navH + barH + 16);
+    };
+
+    measureStickyOffsets();
+    window.addEventListener('resize', measureStickyOffsets);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measureStickyOffsets);
+      if (topNavRef.current) observer.observe(topNavRef.current);
+      if (studioToolbarRef.current) observer.observe(studioToolbarRef.current);
+    }
+
+    return () => {
+      window.removeEventListener('resize', measureStickyOffsets);
+      observer?.disconnect();
+    };
+  }, [stage, isControlsVisible, isLegendVisible, activeTool]);
+
   const activeProject = projects.find((p) => p.id === activeProjectId) || projects[0];
   const metrics = computeScriptMetrics(inputText);
   const showDockedSplit = Boolean(activeTedTalk && dockMode === 'docked');
@@ -2332,6 +2361,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col">
       <TopNav
+        headerRef={topNavRef}
         stage={stage}
         onNavigateStage={handleNavigateStage}
         hasScript={Boolean(inputText.trim())}
@@ -2449,6 +2479,8 @@ export default function App() {
       {stage === 'studio' && (
         <main className="flex-1 flex flex-col">
           <StudioToolbar
+            toolbarRef={studioToolbarRef}
+            topOffsetPx={topNavHeight}
             activeTool={activeTool}
             onChangeTool={handleChangeTool}
             paintBrush={paintBrush}
@@ -2495,12 +2527,15 @@ export default function App() {
             <div
               className={
                 showDockedSplit
-                  ? 'grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-10 2xl:gap-12 items-start'
+                  ? 'flex flex-col lg:grid lg:grid-cols-12 gap-6 xl:gap-10 2xl:gap-12 lg:items-start'
                   : 'space-y-6'
               }
             >
               {activeTedTalk && dockMode === 'docked' && (
-                <div className="lg:col-span-4">
+                <div
+                  className="w-full lg:col-span-4 sticky self-start z-20"
+                  style={{ top: `${videoStickyTop}px` }}
+                >
                   <VideoShadowDock
                     activeTedTalk={activeTedTalk}
                     dockMode={dockMode}

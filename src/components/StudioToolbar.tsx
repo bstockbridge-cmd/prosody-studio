@@ -39,6 +39,8 @@ interface StudioToolbarProps {
   onChangeCanvasFontScale: (next: number) => void;
   onSplitIntoShortChunks: () => void;
   isDarkMode: boolean;
+  toolbarRef?: React.RefObject<HTMLDivElement | null>;
+  topOffsetPx?: number;
 }
 
 export const StudioToolbar: React.FC<StudioToolbarProps> = ({
@@ -64,6 +66,8 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
   onChangeCanvasFontScale,
   onSplitIntoShortChunks,
   isDarkMode,
+  toolbarRef,
+  topOffsetPx,
 }) => {
   const [activeInfo, setActiveInfo] = useState<ActiveTool | null>(null);
   const [showClearMenu, setShowClearMenu] = useState(false);
@@ -156,7 +160,11 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
   };
 
   return (
-    <div className="no-print sticky top-[57px] xl:top-[69px] z-30 bg-white/90 dark:bg-[#141418]/95 backdrop-blur-xl border-b border-gray-200 dark:border-white/10 shadow-xs transition-colors duration-300">
+    <div
+      ref={toolbarRef}
+      style={typeof topOffsetPx === 'number' ? { top: `${topOffsetPx}px` } : undefined}
+      className="no-print sticky top-[57px] xl:top-[69px] z-30 bg-white/90 dark:bg-[#141418]/95 backdrop-blur-xl border-b border-gray-200 dark:border-white/10 shadow-xs transition-colors duration-300"
+    >
       <div className="max-w-[1760px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-2.5 xl:py-3.5 space-y-2.5 xl:space-y-3">
         {/* Primary Studio Row */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 xl:gap-4">
