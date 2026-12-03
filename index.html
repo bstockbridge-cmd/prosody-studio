@@ -3,31 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Prosody Studio</title>
-  
+  <title>Prosody Studio · Elite Speech</title>
+
   <link rel="icon" type="image/svg+xml" href="https://storage.googleapis.com/ai-studio-bucket-162400446775-asia-southeast1/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Merriweather:wght@400;700;900&display=swap" rel="stylesheet">
-  
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'sans-serif'],
-            serif: ['Merriweather', 'serif'],
-          }
-        }
-      }
-    }
-  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Merriweather:ital,wght@0,400;0,700;0,900;1,400&display=swap" rel="stylesheet">
 
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone@7.24.0/babel.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
@@ -36,8 +18,8 @@
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
     ::-webkit-scrollbar-thumb:hover { background-color: #9ca3af; }
-    
-    .dark ::-webkit-scrollbar-thumb { background-color: #3f3f46; border: 2px solid #0e0e10; }
+
+    .dark ::-webkit-scrollbar-thumb { background-color: #3f3f46; border: 2px solid #0b0b0e; }
     .dark ::-webkit-scrollbar-thumb:hover { background-color: #52525b; }
 
     .print-block {
@@ -71,10 +53,9 @@
     }
   </style>
 </head>
-<body class="bg-[#f5f5f7] dark:bg-[#0e0e10] text-gray-900 dark:text-gray-200 font-sans min-h-screen p-4 md:p-8 antialiased selection:bg-amber-200 dark:selection:bg-amber-500/50 dark:selection:text-amber-100 transition-colors duration-300">
+<body class="min-h-screen bg-[#f5f5f7] dark:bg-[#0b0b0e] text-gray-900 dark:text-gray-100 font-sans antialiased selection:bg-amber-200 dark:selection:bg-amber-500/40 dark:selection:text-amber-100 transition-colors duration-300">
   <div id="root"></div>
 
   <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>
-

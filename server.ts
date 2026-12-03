@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express from "express";
 import path from "path";
 import os from "os";
@@ -487,13 +488,127 @@ ${JSON.stringify(wordBatch)}
   }
 }
 
+const ALLOWED_TEXT_MODELS = [
+  "openai/gpt-oss-120b",
+  "qwen/qwen3.8-27b",
+  "openai/gpt-oss-20b",
+] as const;
+
+function stripThinkTags(raw: string): string {
+  return raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+}
+
+function extractJson<T = any>(raw: string): T {
+  let cleaned = stripThinkTags(raw)
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstBrace = cleaned.indexOf("{");
+    const firstBracket = cleaned.indexOf("[");
+    const startCandidates = [firstBrace, firstBracket].filter((i) => i !== -1);
+    if (startCandidates.length > 0) {
+      const start = Math.min(...startCandidates);
+      const lastBrace = cleaned.lastIndexOf("}");
+      const lastBracket = cleaned.lastIndexOf("]");
+      const end = Math.max(lastBrace, lastBracket);
+      if (end > start) {
+        return JSON.parse(cleaned.slice(start, end + 1)) as T;
+      }
+    }
+    throw new Error("Model response did not contain valid JSON");
+  }
+}
+
+async function runTextPrompt(opts: {
+  systemPrompt?: string;
+  userPrompt: string;
+  temperature?: number;
+  jsonMode?: boolean;
+  maxTokens?: number;
+}): Promise<{ content: string; modelUsed: string }> {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+
+  if (!groqKey && !geminiKey) {
+    throw new Error("API key is missing. Configure GROQ_API_KEY or GEMINI_API_KEY.");
+  }
+
+  let lastError: any = null;
+
+  if (groqKey) {
+    const groq = new Groq({ apiKey: groqKey });
+    const messages: Array<{ role: "system" | "user"; content: string }> = [];
+    if (opts.systemPrompt) {
+      messages.push({ role: "system", content: opts.systemPrompt });
+    }
+    messages.push({ role: "user", content: opts.userPrompt });
+
+    for (const model of ALLOWED_TEXT_MODELS) {
+      try {
+        const completion = await groq.chat.completions.create({
+          model,
+          messages,
+          temperature: opts.temperature ?? 0.2,
+          max_tokens: opts.maxTokens ?? 4096,
+          ...(opts.jsonMode ? { response_format: { type: "json_object" as const } } : {}),
+        });
+        const content = stripThinkTags(completion.choices?.[0]?.message?.content || "");
+        if (content) {
+          return { content, modelUsed: model };
+        }
+      } catch (err: any) {
+        lastError = err;
+        const status = err?.status || err?.statusCode;
+        const retryable = status === 429 || status === 404 || status === 502 || status === 503 || !status;
+        console.warn(`[runTextPrompt] Groq model ${model} failed (${status || err?.message}), trying next...`);
+        if (!retryable) break;
+      }
+    }
+  }
+
+  if (geminiKey) {
+    try {
+      const ai = new GoogleGenAI({ apiKey: geminiKey });
+      const combinedPrompt = opts.systemPrompt
+        ? `${opts.systemPrompt}\n\n${opts.userPrompt}`
+        : opts.userPrompt;
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: combinedPrompt,
+        config: {
+          temperature: opts.temperature ?? 0.2,
+          ...(opts.jsonMode ? { responseMimeType: "application/json" } : {}),
+        },
+      });
+      const content = stripThinkTags(response.text || "");
+      if (content) {
+        return { content, modelUsed: "gemini-2.5-flash" };
+      }
+    } catch (err: any) {
+      lastError = err;
+      console.error("[runTextPrompt] Gemini fallback failed:", err?.message || err);
+    }
+  }
+
+  throw lastError || new Error("All configured AI models failed.");
+}
+
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   // API routes FIRST
   app.get("/api/health", (req, res) => {
-    res.json({ status: "ok" });
+    res.json({
+      status: "ok",
+      groqConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      apifyConfigured: Boolean(process.env.APIFY_API_TOKEN?.trim()),
+    });
   });
 
   app.use("/downloads", express.static(path.join(os.tmpdir(), "downloads")));
@@ -714,21 +829,19 @@ async function startServer() {
   app.post("/api/format-transcript", express.json(), async (req, res) => {
     try {
       const { text } = req.body;
-      if (!text) return res.status(400).json({ error: "Missing text" });
-      
-      const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-      const prompt = `You are an expert editor. Please add proper punctuation (periods, commas, question marks) and natural paragraph breaks (blank lines) to the following transcript. DO NOT change, add, or remove ANY words. Only alter the casing and punctuation.\n\nTranscript:\n${text}`;
-      
-      const chatCompletion = await groq.chat.completions.create({
-         messages: [{ role: "user", content: prompt }],
-         model: "openai/gpt-oss-120b",
-         temperature: 0.1,
-         max_tokens: 4096
+      if (!text || typeof text !== "string") return res.status(400).json({ error: "Missing text" });
+
+      const prompt = `You are an expert editor. Please add proper punctuation (periods, commas, question marks) and natural paragraph breaks (blank lines) to the following transcript. DO NOT change, add, or remove ANY words. Only alter the casing and punctuation. Return ONLY the formatted transcript text with no preamble or commentary.\n\nTranscript:\n${text}`;
+
+      const { content, modelUsed } = await runTextPrompt({
+        userPrompt: prompt,
+        temperature: 0.1,
+        maxTokens: 4096,
       });
-      
-      res.json({ formattedText: chatCompletion.choices[0].message?.content });
-    } catch(err: any) {
-      res.status(500).json({ error: err.message });
+
+      res.json({ formattedText: content, modelUsed });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Failed to format transcript" });
     }
   });
 
@@ -736,8 +849,7 @@ async function startServer() {
     try {
       const { text } = req.body;
       if (!text || typeof text !== "string") return res.status(400).json({ error: "Missing text" });
-      
-      const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+
       const systemPrompt = `You are an expert speech script proofreader and phonetic correction AI for public speaking.
 Analyze the speech script strictly for real dictation errors (misheard homophones like "their" vs "there", "peace" vs "piece", "bare" vs "bear", clear spelling typos, or completely missing punctuation in unpunctuated stream-of-consciousness text).
 
@@ -754,22 +866,18 @@ Respond STRICTLY with valid JSON in this exact structure:
   ]
 }`;
 
-      const chatCompletion = await groq.chat.completions.create({
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: `Please inspect and correct this speech script:\n\n${text}` }
-        ],
-        model: "openai/gpt-oss-120b",
+      const { content, modelUsed } = await runTextPrompt({
+        systemPrompt,
+        userPrompt: `Please inspect and correct this speech script:\n\n${text}`,
         temperature: 0.0,
-        max_tokens: 4096,
-        response_format: { type: "json_object" }
+        jsonMode: true,
+        maxTokens: 4096,
       });
 
-      let responseContent = chatCompletion.choices[0].message?.content || "";
-      let parsed = JSON.parse(responseContent);
-      
-      let rawCorrections = Array.isArray(parsed.corrections) ? parsed.corrections : [];
-      let filteredCorrections = rawCorrections.filter((corr: any) => {
+      const parsed = extractJson<{ correctedText?: string; corrections?: any[] }>(content);
+
+      const rawCorrections = Array.isArray(parsed.corrections) ? parsed.corrections : [];
+      const filteredCorrections = rawCorrections.filter((corr: any) => {
         if (!corr.original || !corr.replacement) return false;
         if (corr.original.trim() === corr.replacement.trim()) return false;
         return true;
@@ -777,9 +885,10 @@ Respond STRICTLY with valid JSON in this exact structure:
 
       res.json({
         correctedText: parsed.correctedText || text,
-        corrections: filteredCorrections
+        corrections: filteredCorrections,
+        modelUsed,
       });
-    } catch(err: any) {
+    } catch (err: any) {
       console.error("[Error] check-script failed:", err);
       res.status(500).json({ error: err.message || "Failed to check script" });
     }
@@ -787,7 +896,7 @@ Respond STRICTLY with valid JSON in this exact structure:
 
   app.post("/api/transcribe-audio", express.json({ limit: "25mb" }), async (req, res) => {
     try {
-      const { audioBase64, mimeType } = req.body;
+      const { audioBase64, mimeType, includeTimestamps } = req.body;
       if (!audioBase64) return res.status(400).json({ error: "Missing audioBase64" });
 
       if (!process.env.GROQ_API_KEY) {
@@ -796,19 +905,70 @@ Respond STRICTLY with valid JSON in this exact structure:
 
       // Safely strip data URI header regardless of parameters like codecs=opus
       const base64Data = audioBase64.includes(",") ? audioBase64.split(",")[1] : audioBase64;
-      const buffer = Buffer.from(base64Data, 'base64');
+      const buffer = Buffer.from(base64Data, "base64");
 
       const cleanMime = mimeType ? mimeType.split(";")[0] : "audio/webm";
       const ext = cleanMime.includes("mp4") || cleanMime.includes("m4a") ? "m4a" : cleanMime.includes("wav") ? "wav" : "webm";
 
       const fileObj = await toFile(buffer, `dictation.${ext}`, { type: cleanMime });
-
       const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+
+      if (includeTimestamps) {
+        const models = ["whisper-large-v3-turbo", "whisper-large-v3"] as const;
+        let lastErr: any = null;
+        for (const model of models) {
+          try {
+            const transcription: any = await groq.audio.transcriptions.create({
+              file: fileObj,
+              model,
+              response_format: "verbose_json",
+              timestamp_granularities: ["word", "segment"],
+              language: "en",
+            } as any);
+            return res.json({
+              text: transcription.text || "",
+              duration: typeof transcription.duration === "number" ? transcription.duration : 0,
+              words: Array.isArray(transcription.words) ? transcription.words : [],
+              segments: Array.isArray(transcription.segments) ? transcription.segments : [],
+              modelUsed: model,
+            });
+          } catch (err: any) {
+            lastErr = err;
+            const status = err?.status || err?.statusCode;
+            if (status === 429 || status === 503) {
+              console.warn(`[transcribe-audio] ${model} rate/availability (${status}), trying fallback...`);
+              continue;
+            }
+            console.warn(`[transcribe-audio] verbose_json failed on ${model}, falling back to standard json:`, err?.message || err);
+            break;
+          }
+        }
+
+        // Graceful fallback to standard json transcription if verbose_json failed for non-rate reasons
+        try {
+          const fallback = await groq.audio.transcriptions.create({
+            file: fileObj,
+            model: "whisper-large-v3-turbo",
+            response_format: "json",
+            language: "en",
+          });
+          return res.json({
+            text: fallback.text || "",
+            duration: 0,
+            words: [],
+            segments: [],
+            modelUsed: "whisper-large-v3-turbo",
+          });
+        } catch (fallbackErr: any) {
+          throw lastErr || fallbackErr;
+        }
+      }
+
       const transcription = await groq.audio.transcriptions.create({
         file: fileObj,
         model: "whisper-large-v3-turbo",
         response_format: "json",
-        language: "en"
+        language: "en",
       });
 
       res.json({ text: transcription.text || "" });
@@ -891,37 +1051,13 @@ CRITICAL STYLE RULES:
 2. The tone should match the scenario: if professional (${isProfessional ? 'Yes' : 'No'}), keep it realistic for business; if creative/casual (${!isProfessional ? 'Yes' : 'No'}), make it engaging, lively, humorous, or cozy depending on the topic.
 3. Return ONLY the text paragraph, with absolutely no extra formatting, introduction, markdown, quotes, or commentary.`;
 
-      // Prioritize Groq if API key is provided
-      if (groqKey) {
-        try {
-          const groq = new Groq({ apiKey: groqKey });
-          const chatCompletion = await groq.chat.completions.create({
-            model: "openai/gpt-oss-120b",
-            messages: [{ role: "user", content: prompt }],
-            temperature: 0.7,
-            max_tokens: 4096
-          });
-
-          const generatedText = chatCompletion.choices?.[0]?.message?.content?.trim() || "";
-          return res.json({ text: generatedText, scenario: randomScenario, isProfessional });
-        } catch (groqErr: any) {
-          console.error("Groq generation failed:", groqErr);
-          if (!geminiKey) {
-            return res.status(500).json({ error: `Groq generation failed: ${groqErr.message}` });
-          }
-          console.log("Attempting fallback to Gemini API...");
-        }
-      }
-
-      // Fallback to Gemini if Groq failed or wasn't provided
-      const ai = new GoogleGenAI({ apiKey: geminiKey! });
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
+      const { content, modelUsed } = await runTextPrompt({
+        userPrompt: prompt,
+        temperature: 0.7,
+        maxTokens: 4096,
       });
 
-      const generatedText = response.text?.trim() || "";
-      res.json({ text: generatedText, scenario: randomScenario, isProfessional });
+      res.json({ text: content, scenario: randomScenario, isProfessional, modelUsed });
     } catch (error: any) {
       console.error("Error generating text:", error);
       res.status(500).json({ error: error.message || "Failed to generate text." });
