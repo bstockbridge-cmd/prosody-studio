@@ -11,6 +11,8 @@ import type {
   ParsedChunk,
   PipSize,
   PracticeTake,
+  ProviderHealth,
+  ProviderPreferences,
   SavedScriptProject,
   StageView,
   VideoDockMode,
@@ -33,9 +35,11 @@ import {
   deriveProjectTitle,
   inferSourceType,
   loadInitialLibrary,
+  loadProviderPreferences,
   loadThemePreference,
   normalizeLegacyPayload,
   saveLibraryAndSyncLegacy,
+  saveProviderPreferences,
   saveThemePreference,
 } from './utils/storage';
 import { TopNav } from './components/TopNav';
@@ -393,7 +397,39 @@ export default function App() {
     return () => clearInterval(interval);
   }, [isRecording]);
 
-  // ── AI SCRIPT TOOLS STATE ───────────────────────────────────────────────
+  // ── AI SCRIPT TOOLS & PROVIDER PREFS STATE ──────────────────────────────
+  const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
+  const [providerPrefs, setProviderPrefs] = useState<ProviderPreferences>(() =>
+    loadProviderPreferences()
+  );
+  const [polishModelUsed, setPolishModelUsed] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.groqConfigured === 'boolean') {
+          setProviderHealth({
+            groqConfigured: data.groqConfigured,
+            geminiConfigured: Boolean(data.geminiConfigured),
+            apifyConfigured: Boolean(data.apifyConfigured),
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleChangeProviderPref = <K extends keyof ProviderPreferences>(
+    key: K,
+    value: ProviderPreferences[K]
+  ) => {
+    setProviderPrefs((prev) => {
+      const next = { ...prev, [key]: value };
+      saveProviderPreferences(next);
+      return next;
+    });
+  };
+
   const [isCheckingScript, setIsCheckingScript] = useState(false);
   const [isFormattingScript, setIsFormattingScript] = useState(false);
   const [pendingCorrections, setPendingCorrections] = useState<CorrectionItem[]>([]);
@@ -803,7 +839,11 @@ export default function App() {
                   const res = await fetch('/api/transcribe-audio', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ audioBase64: base64Audio, mimeType: blob.type }),
+                    body: JSON.stringify({
+                      audioBase64: base64Audio,
+                      mimeType: blob.type,
+                      provider: providerPrefs.dictation,
+                    }),
                   });
                   if (res.ok) {
                     const data = await res.json();
@@ -1131,6 +1171,7 @@ export default function App() {
             audioBase64: base64Audio,
             mimeType: take.blob.type,
             includeTimestamps: true,
+            provider: providerPrefs.delivery,
           }),
         });
         if (!res.ok) {
@@ -1138,7 +1179,10 @@ export default function App() {
           throw new Error(errData.error || 'Failed to analyze spoken delivery');
         }
         const data = await res.json();
-        const analysis = analyzeDeliveryTake(inputText, data, take.durationSec);
+        const analysis = {
+          ...analyzeDeliveryTake(inputText, data, take.durationSec),
+          modelUsed: data.modelUsed,
+        };
         setTakes((prev) => prev.map((t) => (t.id === takeId ? { ...t, analysis } : t)));
       } catch (err: any) {
         setModalConfig({
@@ -1164,7 +1208,7 @@ export default function App() {
       const res = await fetch('/api/format-transcript', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: inputText }),
+        body: JSON.stringify({ text: inputText, provider: providerPrefs.polish }),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -1174,6 +1218,7 @@ export default function App() {
       if (data.formattedText?.trim()) {
         setPreviousInputText(inputText);
         setInputText(data.formattedText.trim());
+        setPolishModelUsed(data.modelUsed || null);
       }
     } catch (err: any) {
       setModalConfig({
@@ -1197,7 +1242,7 @@ export default function App() {
       const res = await fetch('/api/check-script', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: inputText }),
+        body: JSON.stringify({ text: inputText, provider: providerPrefs.polish }),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -1205,6 +1250,7 @@ export default function App() {
       }
       const data = await res.json();
       setPendingCorrections(Array.isArray(data.corrections) ? data.corrections : []);
+      setPolishModelUsed(data.modelUsed || null);
       setShowCorrectionsBanner(true);
     } catch (err: any) {
       setModalConfig({
@@ -1253,7 +1299,7 @@ export default function App() {
       const res = await fetch('/api/generate-connected-speech', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode }),
+        body: JSON.stringify({ mode, provider: providerPrefs.drill }),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -1313,20 +1359,29 @@ export default function App() {
 
     const isAppend = typeof nextStartTime === 'number';
     const activeStart = isAppend ? (nextStartTime as number) : 0;
+    const videoProvider = providerPrefs.video;
+    const useDeepAudioPipeline = videoProvider === 'groq' || (videoProvider === 'auto' && analysisMode === 'deep');
+    const transcriptProviderParam = videoProvider === 'groq' ? 'auto' : videoProvider;
 
     setIsAnalyzing(true);
     setAnalysisProgress(
       isAppend
         ? `Preparing chunk analysis from ${formatSeconds(activeStart)}...`
-        : analysisMode === 'fast'
-          ? 'Extracting instant transcript...'
-          : 'Initializing audio analysis request...'
+        : !useDeepAudioPipeline
+          ? videoProvider === 'gemini'
+            ? 'Transcribing YouTube video via Gemini 2.5 Flash...'
+            : videoProvider === 'apify'
+              ? 'Extracting transcript via Apify...'
+              : 'Extracting instant transcript...'
+          : 'Initializing Groq Whisper audio analysis...'
     );
 
     try {
       let data: any;
-      if (analysisMode === 'fast') {
-        const res = await fetch(`/api/transcript?videoId=${encodeURIComponent(parsedVideoId)}`);
+      if (!useDeepAudioPipeline) {
+        const res = await fetch(
+          `/api/transcript?videoId=${encodeURIComponent(parsedVideoId)}&provider=${encodeURIComponent(transcriptProviderParam)}`
+        );
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           throw new Error(err.error || 'Failed to fetch transcript');
@@ -1354,8 +1409,11 @@ export default function App() {
               break;
             }
             if (jobStatus.status === 'failed') {
+              if (videoProvider === 'groq') {
+                throw new Error(jobStatus.error || 'Groq audio analysis failed.');
+              }
               setAnalysisProgress('Groq analysis failed. Extracting plain transcript instead...');
-              const res = await fetch(`/api/transcript?videoId=${encodeURIComponent(parsedVideoId)}`);
+              const res = await fetch(`/api/transcript?videoId=${encodeURIComponent(parsedVideoId)}&provider=auto`);
               if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
                 throw new Error(err.error || 'Failed to fetch transcript');
@@ -1368,8 +1426,12 @@ export default function App() {
           if (!data) throw new Error('Analysis timed out. Please try again.');
         } else {
           if (isAppend) throw new Error('Groq analysis initialization failed for next chunk.');
+          if (videoProvider === 'groq') {
+            const err = await analyzeRes.json().catch(() => ({}));
+            throw new Error(err.error || 'Groq audio analysis initialization failed.');
+          }
           setAnalysisProgress('Falling back to plain transcript...');
-          const res = await fetch(`/api/transcript?videoId=${encodeURIComponent(parsedVideoId)}`);
+          const res = await fetch(`/api/transcript?videoId=${encodeURIComponent(parsedVideoId)}&provider=auto`);
           if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             throw new Error(err.error || 'Failed to fetch transcript');
@@ -1580,6 +1642,22 @@ export default function App() {
           message: e.message || 'There was an issue processing the next audio chunk.',
           isAlert: true,
           confirmText: 'Ok',
+          confirmStyle: 'primary',
+          onConfirm: closeModal,
+        });
+        return;
+      }
+      if (
+        providerPrefs.video !== 'auto' &&
+        typeof e?.message === 'string' &&
+        (e.message.includes('configured') || e.message.includes('supports YouTube'))
+      ) {
+        setModalConfig({
+          isOpen: true,
+          title: 'Provider Not Ready',
+          message: e.message,
+          isAlert: true,
+          confirmText: 'Okay',
           confirmStyle: 'primary',
           onConfirm: closeModal,
         });
@@ -2325,6 +2403,10 @@ export default function App() {
             onDismissAllCorrections={() => setPendingCorrections([])}
             onClearWorkspace={handleStartOver}
             onStartStudio={() => handleStartPractice()}
+            providerHealth={providerHealth}
+            providerPrefs={providerPrefs}
+            onChangeProviderPref={handleChangeProviderPref}
+            polishModelUsed={polishModelUsed}
           />
         </main>
       )}
@@ -2370,6 +2452,9 @@ export default function App() {
               analyzingTakeId={analyzingTakeId}
               hasReferenceVideo={Boolean(activeTedTalk)}
               onPlayReferenceSegment={handlePlayReferenceSegment}
+              deliveryProvider={providerPrefs.delivery}
+              onChangeDeliveryProvider={(val) => handleChangeProviderPref('delivery', val)}
+              providerHealth={providerHealth}
             />
 
             <div
@@ -2544,6 +2629,9 @@ export default function App() {
         onDeleteTake={handleDeleteTake}
         onAnalyzeTake={handleAnalyzeTake}
         analyzingTakeId={analyzingTakeId}
+        deliveryProvider={providerPrefs.delivery}
+        onChangeDeliveryProvider={(val) => handleChangeProviderPref('delivery', val)}
+        providerHealth={providerHealth}
       />
     </div>
   );

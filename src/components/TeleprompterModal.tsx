@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Eye, Pause, Play, RotateCcw } from 'lucide-react';
-import type { ParsedChunk, PracticeTake, PrompterWidth } from '../types/prosody';
+import type {
+  ParsedChunk,
+  PracticeTake,
+  PrompterWidth,
+  ProviderHealth,
+  SttProvider,
+} from '../types/prosody';
 import { getWordStyle } from '../utils/prosodyEngine';
 import { PracticeRecorderBar } from './PracticeRecorderBar';
 import { SpaceMark } from './SpaceMark';
@@ -35,6 +41,9 @@ interface TeleprompterModalProps {
   onDeleteTake: (id: string) => void;
   onAnalyzeTake: (id: string) => void;
   analyzingTakeId: string | null;
+  deliveryProvider: SttProvider;
+  onChangeDeliveryProvider: (next: SttProvider) => void;
+  providerHealth: ProviderHealth | null;
 }
 
 const WIDTH_CLASS: Record<PrompterWidth, string> = {
@@ -80,6 +89,9 @@ export const TeleprompterModal: React.FC<TeleprompterModalProps> = ({
   onDeleteTake,
   onAnalyzeTake,
   analyzingTakeId,
+  deliveryProvider,
+  onChangeDeliveryProvider,
+  providerHealth,
 }) => {
   const [fontRem, setFontRem] = useState<number>(2.5);
   const [columnWidth, setColumnWidth] = useState<PrompterWidth>('standard');
@@ -256,6 +268,9 @@ export const TeleprompterModal: React.FC<TeleprompterModalProps> = ({
           onAnalyzeTake={onAnalyzeTake}
           analyzingTakeId={analyzingTakeId}
           hasReferenceVideo={false}
+          deliveryProvider={deliveryProvider}
+          onChangeDeliveryProvider={onChangeDeliveryProvider}
+          providerHealth={providerHealth}
         />
       </div>
 

@@ -7,6 +7,25 @@ export type VideoDockMode = 'docked' | 'floating' | 'minimized';
 export type PipSize = 'sm' | 'md' | 'lg';
 export type PrompterWidth = 'narrow' | 'standard' | 'wide';
 
+export type AiTextProvider = 'auto' | 'groq' | 'gemini';
+export type SttProvider = 'auto' | 'groq' | 'gemini';
+export type VideoImportProvider = 'auto' | 'apify' | 'groq' | 'gemini';
+export type AnyProviderOption = 'auto' | 'groq' | 'gemini' | 'apify';
+
+export interface ProviderHealth {
+  groqConfigured: boolean;
+  geminiConfigured: boolean;
+  apifyConfigured: boolean;
+}
+
+export interface ProviderPreferences {
+  video: VideoImportProvider;
+  drill: AiTextProvider;
+  polish: AiTextProvider;
+  dictation: SttProvider;
+  delivery: SttProvider;
+}
+
 export type PaintBrush =
   | { kind: 'cycle' }
   | { kind: 'eraser' }
@@ -105,6 +124,7 @@ export interface TakeAnalysisResult {
   totalFillers: number;
   detectedPauses: DetectedPause[];
   diffTokens: DiffToken[];
+  modelUsed?: string;
 }
 
 export interface PracticeTake {

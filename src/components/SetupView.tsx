@@ -15,8 +15,18 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import type { ActiveVideoData, AnalysisMode, CorrectionItem } from '../types/prosody';
+import type {
+  ActiveVideoData,
+  AiTextProvider,
+  AnalysisMode,
+  CorrectionItem,
+  ProviderHealth,
+  ProviderPreferences,
+  SttProvider,
+  VideoImportProvider,
+} from '../types/prosody';
 import { computeScriptMetrics, ENABLE_DEEP_AI } from '../utils/prosodyEngine';
+import { ProviderSelector } from './ProviderSelector';
 
 interface SetupViewProps {
   inputText: string;
@@ -59,6 +69,13 @@ interface SetupViewProps {
   onDismissAllCorrections: () => void;
   onClearWorkspace: () => void;
   onStartStudio: () => void;
+  providerHealth: ProviderHealth | null;
+  providerPrefs: ProviderPreferences;
+  onChangeProviderPref: <K extends keyof ProviderPreferences>(
+    key: K,
+    value: ProviderPreferences[K]
+  ) => void;
+  polishModelUsed: string | null;
 }
 
 export const SetupView: React.FC<SetupViewProps> = ({
@@ -102,8 +119,19 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onDismissAllCorrections,
   onClearWorkspace,
   onStartStudio,
+  providerHealth,
+  providerPrefs,
+  onChangeProviderPref,
+  polishModelUsed,
 }) => {
   const metrics = computeScriptMetrics(inputText);
+
+  const videoProviderHint: Record<VideoImportProvider, string> = {
+    auto: 'Fast captions → Apify → yt-dlp fallback (TED uses Apify)',
+    apify: 'Apify cloud actors for YouTube & TED Talks',
+    groq: 'Groq Whisper audio sync + phonetic alignment',
+    gemini: 'Gemini 2.5 Flash direct YouTube multimodal transcription',
+  };
 
   return (
     <div className="no-print max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-4">
@@ -111,9 +139,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
         {/* Card 1: YouTube / TED Import */}
         <div className="lg:col-span-5 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+              <div className="w-7 h-7 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                 <Video className="w-4 h-4" />
               </div>
               <div>
@@ -121,39 +149,49 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   Import YouTube or TED Talk
                 </h2>
                 <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                  Sync transcript &amp; shadow speaker delivery
+                  {videoProviderHint[providerPrefs.video]}
                 </p>
               </div>
             </div>
 
-            {ENABLE_DEEP_AI && (
-              <div className="flex items-center bg-gray-100 dark:bg-[#0b0b0e] p-0.5 rounded-lg border border-gray-200 dark:border-white/10">
-                <button
-                  type="button"
-                  onClick={() => onChangeAnalysisMode('fast')}
-                  disabled={isAnalyzing}
-                  className={`text-[10px] px-2 py-1 rounded-md font-bold transition-all cursor-pointer ${
-                    analysisMode === 'fast'
-                      ? 'bg-white dark:bg-[#27272a] text-gray-900 dark:text-white shadow-xs'
-                      : 'text-gray-500 dark:text-gray-400'
-                  }`}
-                >
-                  Fast
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeAnalysisMode('deep')}
-                  disabled={isAnalyzing}
-                  className={`text-[10px] px-2 py-1 rounded-md font-bold transition-all cursor-pointer ${
-                    analysisMode === 'deep'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-gray-500 dark:text-gray-400'
-                  }`}
-                >
-                  Deep AI
-                </button>
-              </div>
-            )}
+            <div className="flex items-center gap-1.5">
+              <ProviderSelector<VideoImportProvider>
+                options={['auto', 'apify', 'groq', 'gemini']}
+                value={providerPrefs.video}
+                onChange={(val) => onChangeProviderPref('video', val)}
+                health={providerHealth}
+                disabled={isAnalyzing}
+              />
+
+              {ENABLE_DEEP_AI && (
+                <div className="flex items-center bg-gray-100 dark:bg-[#0b0b0e] p-0.5 rounded-lg border border-gray-200 dark:border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => onChangeAnalysisMode('fast')}
+                    disabled={isAnalyzing}
+                    className={`text-[10px] px-2 py-1 rounded-md font-bold transition-all cursor-pointer ${
+                      analysisMode === 'fast'
+                        ? 'bg-white dark:bg-[#27272a] text-gray-900 dark:text-white shadow-xs'
+                        : 'text-gray-500 dark:text-gray-400'
+                    }`}
+                  >
+                    Fast
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeAnalysisMode('deep')}
+                    disabled={isAnalyzing}
+                    className={`text-[10px] px-2 py-1 rounded-md font-bold transition-all cursor-pointer ${
+                      analysisMode === 'deep'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-gray-500 dark:text-gray-400'
+                    }`}
+                  >
+                    Deep AI
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
@@ -208,18 +246,28 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
         {/* Card 2: Connected Speech Scenario Generator */}
         <div className="lg:col-span-4 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center">
-              <Link2 className="w-4 h-4" />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+                <Link2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-gray-900 dark:text-gray-100">
+                  Generate Practice Script
+                </h2>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                  Rich in CV, /w/, and /j/ drills
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-xs font-bold uppercase tracking-wider text-gray-900 dark:text-gray-100">
-                Generate Practice Script
-              </h2>
-              <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                Rich in CV, /w/, and /j/ connected speech drills
-              </p>
-            </div>
+
+            <ProviderSelector<AiTextProvider>
+              options={['auto', 'groq', 'gemini']}
+              value={providerPrefs.drill}
+              onChange={(val) => onChangeProviderPref('drill', val)}
+              health={providerHealth}
+              disabled={isGeneratingScript}
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -250,9 +298,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
         {/* Card 3: Voice Dictation */}
         <div className="lg:col-span-3 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+              <div className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                 <Mic className="w-4 h-4" />
               </div>
               <div>
@@ -260,18 +308,27 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   Dictate Script
                 </h2>
                 <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                  Live speech-to-text capture
+                  Live + AI STT fallback
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onRefreshMicDevices}
-              title="Refresh microphone list"
-              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-800 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-1">
+              <ProviderSelector<SttProvider>
+                options={['auto', 'groq', 'gemini']}
+                value={providerPrefs.dictation}
+                onChange={(val) => onChangeProviderPref('dictation', val)}
+                health={providerHealth}
+                disabled={isDictating || isTranscribingAudio}
+              />
+              <button
+                type="button"
+                onClick={onRefreshMicDevices}
+                title="Refresh microphone list"
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-800 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           <select
@@ -319,6 +376,14 @@ export const SetupView: React.FC<SetupViewProps> = ({
         {/* AI Polish & Status Sub-bar */}
         <div className="px-4 sm:px-6 py-3 bg-gray-50/80 dark:bg-[#1a1a20] border-b border-gray-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
+            <ProviderSelector<AiTextProvider>
+              options={['auto', 'groq', 'gemini']}
+              value={providerPrefs.polish}
+              onChange={(val) => onChangeProviderPref('polish', val)}
+              health={providerHealth}
+              disabled={isFormattingScript || isCheckingScript}
+            />
+
             <button
               type="button"
               onClick={onFormatScript}
@@ -340,6 +405,12 @@ export const SetupView: React.FC<SetupViewProps> = ({
               <Check className="w-3.5 h-3.5" />
               {isCheckingScript ? 'Checking Logic...' : 'AI Logic Check'}
             </button>
+
+            {polishModelUsed && (
+              <span className="px-2 py-0.5 rounded-md bg-gray-200/70 dark:bg-white/10 text-[10px] font-mono text-gray-600 dark:text-gray-300">
+                {polishModelUsed}
+              </span>
+            )}
 
             {previousInputText !== null && (
               <button

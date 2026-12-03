@@ -1,10 +1,48 @@
-import type { ActiveVideoData, SavedScriptProject, ScriptSourceType } from '../types/prosody';
+import type {
+  ActiveVideoData,
+  ProviderPreferences,
+  SavedScriptProject,
+  ScriptSourceType,
+} from '../types/prosody';
 import { doParse } from './prosodyEngine';
 
 export const LIBRARY_STORAGE_KEY = 'prosodyStudio.library.v2';
 export const ACTIVE_ID_STORAGE_KEY = 'prosodyStudio.activeId.v2';
 export const THEME_STORAGE_KEY = 'prosodyStudio.theme.v1';
+export const PROVIDERS_STORAGE_KEY = 'prosodyStudio.providers.v1';
 export const LEGACY_STORAGE_KEY = 'speech-markup-v1';
+
+export const DEFAULT_PROVIDER_PREFERENCES: ProviderPreferences = {
+  video: 'auto',
+  drill: 'auto',
+  polish: 'auto',
+  dictation: 'auto',
+  delivery: 'auto',
+};
+
+export function loadProviderPreferences(): ProviderPreferences {
+  try {
+    const raw = localStorage.getItem(PROVIDERS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        ...DEFAULT_PROVIDER_PREFERENCES,
+        ...(parsed || {}),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_PROVIDER_PREFERENCES };
+}
+
+export function saveProviderPreferences(prefs: ProviderPreferences): void {
+  try {
+    localStorage.setItem(PROVIDERS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
 
 export function deriveProjectTitle(text: string, activeTedTalk?: ActiveVideoData | null): string {
   if (activeTedTalk?.title && activeTedTalk.title !== 'Custom Video' && activeTedTalk.title !== 'Custom Video (Analyzed)') {

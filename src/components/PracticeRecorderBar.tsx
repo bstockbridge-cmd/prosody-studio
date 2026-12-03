@@ -10,8 +10,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { PracticeTake } from '../types/prosody';
+import type { PracticeTake, ProviderHealth, SttProvider } from '../types/prosody';
 import { formatSeconds } from '../utils/prosodyEngine';
+import { ProviderSelector } from './ProviderSelector';
 
 interface PracticeRecorderBarProps {
   isRecording: boolean;
@@ -27,6 +28,9 @@ interface PracticeRecorderBarProps {
   hasReferenceVideo: boolean;
   onPlayReferenceSegment?: () => void;
   compact?: boolean;
+  deliveryProvider: SttProvider;
+  onChangeDeliveryProvider: (next: SttProvider) => void;
+  providerHealth: ProviderHealth | null;
 }
 
 const TAKE_SPEEDS = [0.85, 1, 1.15];
@@ -45,6 +49,9 @@ export const PracticeRecorderBar: React.FC<PracticeRecorderBarProps> = ({
   hasReferenceVideo,
   onPlayReferenceSegment,
   compact = false,
+  deliveryProvider,
+  onChangeDeliveryProvider,
+  providerHealth,
 }) => {
   const [isAnalysisExpanded, setIsAnalysisExpanded] = useState(true);
   const [takePlaybackRate, setTakePlaybackRate] = useState(1);
@@ -196,22 +203,31 @@ export const PracticeRecorderBar: React.FC<PracticeRecorderBarProps> = ({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAnalysisExpanded(true);
-                  onAnalyzeTake(activeTake.id);
-                }}
-                disabled={analyzingTakeId === activeTake.id}
-                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white flex items-center gap-1.5 shadow-xs cursor-pointer"
-              >
-                <BarChart3 className="w-3.5 h-3.5" />
-                {analyzingTakeId === activeTake.id
-                  ? 'Analyzing...'
-                  : analysis
-                    ? 'Re-Check Delivery'
-                    : 'Check Delivery'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <ProviderSelector<SttProvider>
+                  options={['auto', 'groq', 'gemini']}
+                  value={deliveryProvider}
+                  onChange={onChangeDeliveryProvider}
+                  health={providerHealth}
+                  disabled={analyzingTakeId === activeTake.id}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAnalysisExpanded(true);
+                    onAnalyzeTake(activeTake.id);
+                  }}
+                  disabled={analyzingTakeId === activeTake.id}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  {analyzingTakeId === activeTake.id
+                    ? 'Analyzing...'
+                    : analysis
+                      ? 'Re-Check Delivery'
+                      : 'Check Delivery'}
+                </button>
+              </div>
 
               <a
                 href={activeTake.url}
@@ -244,6 +260,11 @@ export const PracticeRecorderBar: React.FC<PracticeRecorderBarProps> = ({
                 <BarChart3 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 Delivery Check · {activeTake.label}
               </span>
+              {analysis.modelUsed && (
+                <span className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-white/10 font-mono text-[10px] text-gray-600 dark:text-gray-300">
+                  {analysis.modelUsed}
+                </span>
+              )}
               <span className="px-2 py-0.5 rounded-md bg-white dark:bg-white/10 font-mono font-bold text-gray-900 dark:text-white">
                 {analysis.accuracyPct}% Accuracy
               </span>

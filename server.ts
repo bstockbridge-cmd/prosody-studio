@@ -227,7 +227,7 @@ async function runAudioAnalysis(jobId: string, url: string, startTime?: number, 
       jobs.set(jobId, { ...job });
 
       console.log(`[Info] Downloading audio for ${url}`);
-      if (!isYoutube) {
+      if (!isYoutube || !process.env.APIFY_API_TOKEN) {
         try {
           await execAsync(`"${ytDlpPath}" -f "bestaudio/best" -x --audio-format mp3 --audio-quality 9 --ffmpeg-location "${ffmpeg}" -o "${outputPath}" "${url}"`);
           if (fs.existsSync(finalMp3Path)) {
@@ -523,23 +523,38 @@ function extractJson<T = any>(raw: string): T {
   }
 }
 
+type AiProvider = "auto" | "groq" | "gemini";
+
+function normalizeProvider(raw: unknown): AiProvider {
+  if (raw === "groq" || raw === "gemini") return raw;
+  return "auto";
+}
+
 async function runTextPrompt(opts: {
   systemPrompt?: string;
   userPrompt: string;
   temperature?: number;
   jsonMode?: boolean;
   maxTokens?: number;
+  provider?: AiProvider;
 }): Promise<{ content: string; modelUsed: string }> {
+  const provider = normalizeProvider(opts.provider);
   const groqKey = process.env.GROQ_API_KEY?.trim();
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
 
+  if (provider === "groq" && !groqKey) {
+    throw new Error("GROQ_API_KEY is not configured on the server.");
+  }
+  if (provider === "gemini" && !geminiKey) {
+    throw new Error("GEMINI_API_KEY is not configured on the server.");
+  }
   if (!groqKey && !geminiKey) {
     throw new Error("API key is missing. Configure GROQ_API_KEY or GEMINI_API_KEY.");
   }
 
   let lastError: any = null;
 
-  if (groqKey) {
+  if (provider !== "gemini" && groqKey) {
     const groq = new Groq({ apiKey: groqKey });
     const messages: Array<{ role: "system" | "user"; content: string }> = [];
     if (opts.systemPrompt) {
@@ -570,7 +585,7 @@ async function runTextPrompt(opts: {
     }
   }
 
-  if (geminiKey) {
+  if (provider !== "groq" && geminiKey) {
     try {
       const ai = new GoogleGenAI({ apiKey: geminiKey });
       const combinedPrompt = opts.systemPrompt
@@ -590,11 +605,11 @@ async function runTextPrompt(opts: {
       }
     } catch (err: any) {
       lastError = err;
-      console.error("[runTextPrompt] Gemini fallback failed:", err?.message || err);
+      console.error("[runTextPrompt] Gemini failed:", err?.message || err);
     }
   }
 
-  throw lastError || new Error("All configured AI models failed.");
+  throw lastError || new Error(`Requested AI provider (${provider}) failed.`);
 }
 
 async function startServer() {
@@ -677,150 +692,287 @@ async function startServer() {
 
   app.get("/api/transcript", async (req, res) => {
     const videoId = req.query.videoId as string;
+    const providerRaw = ((req.query.provider as string) || "auto").toLowerCase();
+    const provider = providerRaw === "apify" || providerRaw === "gemini" ? providerRaw : "auto";
     if (!videoId) {
       return res.status(400).json({ error: "Missing videoId or URL" });
     }
-    
-    if (transcriptCache.has(videoId)) {
-      console.log(`[Info] Serving transcript for ${videoId} from cache`);
+
+    const cacheKey = `${provider}:${videoId}`;
+    if (transcriptCache.has(cacheKey)) {
+      console.log(`[Info] Serving transcript for ${cacheKey} from cache`);
+      return res.json(transcriptCache.get(cacheKey));
+    }
+    if (provider === "auto" && transcriptCache.has(videoId)) {
+      console.log(`[Info] Serving legacy cached transcript for ${videoId}`);
       return res.json(transcriptCache.get(videoId));
     }
-    
+
+    const formatTedParagraphs = (rawText: string) => {
+      let paragraphs = rawText.split("\n").filter((p) => p.trim());
+      if (paragraphs.length > 0 && paragraphs.some((p) => p.length > 500)) {
+        const refined: string[] = [];
+        for (const p of paragraphs) {
+          if (p.length > 500) {
+            const sentences = p.match(/[^.!?]+[.!?]+["']?(?=\s|$)/g) || [p];
+            let current = "";
+            for (const s of sentences) {
+              current += (current ? " " : "") + s.trim();
+              if (current.length > 350) {
+                refined.push(current);
+                current = "";
+              }
+            }
+            if (current) refined.push(current);
+          } else {
+            refined.push(p);
+          }
+        }
+        paragraphs = refined;
+      }
+      return paragraphs.map((p, i) => ({ offset: i * 5000, text: p }));
+    };
+
     try {
+      // Explicit GEMINI YouTube multimodal transcription
+      if (provider === "gemini") {
+        const geminiKey = process.env.GEMINI_API_KEY?.trim();
+        if (!geminiKey) {
+          return res.status(400).json({ error: "GEMINI_API_KEY is not configured on the server." });
+        }
+        if (videoId.includes("ted.com")) {
+          return res.status(400).json({
+            error: "Gemini direct video import supports YouTube URLs. Switch to Apify or Groq for TED Talks.",
+          });
+        }
+        const ytUrl = videoId.startsWith("http")
+          ? videoId
+          : `https://www.youtube.com/watch?v=${videoId}`;
+
+        console.log(`[Info] Using Gemini 2.5 Flash to transcribe YouTube video: ${ytUrl}`);
+        const ai = new GoogleGenAI({ apiKey: geminiKey });
+        const response = await ai.models.generateContent({
+          model: "gemini-2.5-flash",
+          contents: [
+            {
+              fileData: {
+                fileUri: ytUrl,
+                mimeType: "video/mp4",
+              },
+            },
+            {
+              text: `Transcribe the spoken English speech in this video into natural 1-2 sentence timestamped segments for public speaking practice.
+Respond STRICTLY with valid JSON in this exact shape:
+{
+  "segments": [
+    { "startSec": 0, "text": "..." }
+  ]
+}`,
+            },
+          ],
+          config: {
+            temperature: 0.1,
+            responseMimeType: "application/json",
+          },
+        });
+
+        const parsed = extractJson<{ segments?: Array<{ startSec?: number; text?: string }> }>(
+          response.text || ""
+        );
+        const rawSegments = Array.isArray(parsed.segments) ? parsed.segments : [];
+        const transcript = rawSegments
+          .map((s) => ({
+            offset: Math.max(0, Math.round((Number(s.startSec) || 0) * 1000)),
+            duration: 5000,
+            text: String(s.text || "").trim(),
+          }))
+          .filter((s) => s.text.length > 0);
+
+        if (transcript.length === 0) {
+          return res.status(404).json({ error: "Gemini returned an empty transcript for this video." });
+        }
+
+        const result = { transcript, isPreformatted: true, providerUsed: "gemini" };
+        transcriptCache.set(cacheKey, result);
+        saveCacheToDisk();
+        return res.json(result);
+      }
+
+      // Explicit APIFY mode (for both TED and YouTube)
+      if (provider === "apify") {
+        if (!process.env.APIFY_API_TOKEN) {
+          return res.status(400).json({ error: "APIFY_API_TOKEN is not configured on the server." });
+        }
+        const client = new ApifyClient({ token: process.env.APIFY_API_TOKEN });
+
+        if (videoId.includes("ted.com/talks/")) {
+          console.log(`[Info] Using Apify (explicit) to fetch TED transcript for ${videoId}`);
+          const run = await client.actor("rhHqO8hqnifMvFTsJ").call({
+            talkUrls: [videoId],
+            language: "en",
+            transcriptFormats: ["txt"],
+            includeTakeaways: true,
+            maxTalks: 0,
+            monitorMode: false,
+            alertOnNewTalk: true,
+            proxyConfiguration: { useApifyProxy: true },
+            requestConcurrency: 5,
+            diagnose: false,
+          });
+          const { items } = await client.dataset(run.defaultDatasetId).listItems();
+          if (items && items.length > 0 && typeof items[0].transcript === "string") {
+            const transcript = formatTedParagraphs(items[0].transcript);
+            const result = { transcript, isPreformatted: true, providerUsed: "apify" };
+            transcriptCache.set(cacheKey, result);
+            saveCacheToDisk();
+            return res.json(result);
+          }
+          return res.status(404).json({ error: "No transcript found via Apify for this TED talk." });
+        }
+
+        console.log(`[Info] Using Apify (explicit) to fetch YouTube transcript for ${videoId}`);
+        const run = await client
+          .actor("faVsWy9VTSNVIhWpR")
+          .call({ videoUrl: `https://www.youtube.com/watch?v=${videoId}` });
+        const { items } = await client.dataset(run.defaultDatasetId).listItems();
+        if (items && items.length > 0 && (items[0] as any).data) {
+          const transcript = (items[0] as any).data.map((item: any) => ({
+            offset: parseFloat(item.start) * 1000,
+            duration: parseFloat(item.dur) * 1000,
+            text: item.text,
+          }));
+          const result = { transcript, isPreformatted: false, providerUsed: "apify" };
+          transcriptCache.set(cacheKey, result);
+          saveCacheToDisk();
+          return res.json(result);
+        }
+        return res.status(404).json({ error: "Apify did not return a transcript for this YouTube video." });
+      }
+
+      // AUTO mode (TED via Apify; YouTube via youtube-transcript -> Apify -> yt-dlp)
       if (videoId.includes("ted.com/talks/")) {
         if (!process.env.APIFY_API_TOKEN) {
-            return res.status(400).json({ error: "APIFY_API_TOKEN environment variable is required to fetch TED talks." });
+          return res.status(400).json({
+            error: "APIFY_API_TOKEN environment variable is required to fetch TED talks (or switch to Groq Audio mode).",
+          });
         }
-        
+
         console.log(`[Info] Using Apify to fetch TED transcript for ${videoId}`);
         const client = new ApifyClient({
-            token: process.env.APIFY_API_TOKEN,
+          token: process.env.APIFY_API_TOKEN,
         });
-        
+
         const input = {
-            "talkUrls": [videoId],
-            "language": "en",
-            "transcriptFormats": ["txt"],
-            "includeTakeaways": true,
-            "maxTalks": 0,
-            "monitorMode": false,
-            "alertOnNewTalk": true,
-            "proxyConfiguration": { "useApifyProxy": true },
-            "requestConcurrency": 5,
-            "diagnose": false
+          talkUrls: [videoId],
+          language: "en",
+          transcriptFormats: ["txt"],
+          includeTakeaways: true,
+          maxTalks: 0,
+          monitorMode: false,
+          alertOnNewTalk: true,
+          proxyConfiguration: { useApifyProxy: true },
+          requestConcurrency: 5,
+          diagnose: false,
         };
 
         const run = await client.actor("rhHqO8hqnifMvFTsJ").call(input);
         const { items } = await client.dataset(run.defaultDatasetId).listItems();
-        
-        if (items && items.length > 0 && items[0].transcript) {
-           const text = items[0].transcript;
-           // Convert text to an array of objects to match youtube-transcript format
-           // { offset: 0, text: paragraph }
-           // We'll split by newline for paragraphs
-           let paragraphs = typeof text === 'string' ? text.split('\n').filter(p => p.trim()) : [];
-           
-           if (paragraphs.length > 0 && paragraphs.some(p => p.length > 500)) {
-               const refined: string[] = [];
-               for (const p of paragraphs) {
-                   if (p.length > 500) {
-                       const sentences = p.match(/[^.!?]+[.!?]+["']?(?=\s|$)/g) || [p];
-                       let current = "";
-                       for (const s of sentences) {
-                           current += (current ? " " : "") + s.trim();
-                           if (current.length > 350) {
-                               refined.push(current);
-                               current = "";
-                           }
-                       }
-                       if (current) refined.push(current);
-                   } else {
-                       refined.push(p);
-                   }
-               }
-               paragraphs = refined;
-           }
 
-           const transcript = paragraphs.map((p, i) => ({
-               offset: i * 5000, // fake offset since we don't have timestamps
-               text: p
-           }));
-           const result = { transcript, isPreformatted: true }; transcriptCache.set(videoId, result); saveCacheToDisk(); return res.json(result);
+        if (items && items.length > 0 && typeof items[0].transcript === "string") {
+          const transcript = formatTedParagraphs(items[0].transcript);
+          const result = { transcript, isPreformatted: true, providerUsed: "apify" };
+          transcriptCache.set(cacheKey, result);
+          saveCacheToDisk();
+          return res.json(result);
         } else {
-           return res.status(404).json({ error: "No transcript found for this TED talk." });
+          return res.status(404).json({ error: "No transcript found for this TED talk." });
         }
       }
 
       let transcript;
+      let providerUsed = "youtube-transcript";
       try {
         transcript = await YoutubeTranscript.fetchTranscript(videoId);
       } catch (ytError: any) {
         console.log(`[Info] youtube-transcript unable to fetch for ${videoId} (${ytError.message}), trying Apify fallback...`);
-        
+
         let apifySuccess = false;
         if (process.env.APIFY_API_TOKEN) {
-            try {
-                const client = new ApifyClient({ token: process.env.APIFY_API_TOKEN });
-                const run = await client.actor("faVsWy9VTSNVIhWpR").call({ videoUrl: `https://www.youtube.com/watch?v=${videoId}` });
-                const { items } = await client.dataset(run.defaultDatasetId).listItems();
-                if (items && items.length > 0 && (items[0] as any).data) {
-                    transcript = (items[0] as any).data.map((item: any) => ({
-                        offset: parseFloat(item.start) * 1000,
-                        duration: parseFloat(item.dur) * 1000,
-                        text: item.text
-                    }));
-                    console.log(`[Info] Fast transcript extracted via Apify for ${videoId}`);
-                    apifySuccess = true;
-                }
-            } catch(apifyErr: any) {
-                console.log(`[Info] Apify transcript fallback failed: ${apifyErr.message}`);
+          try {
+            const client = new ApifyClient({ token: process.env.APIFY_API_TOKEN });
+            const run = await client
+              .actor("faVsWy9VTSNVIhWpR")
+              .call({ videoUrl: `https://www.youtube.com/watch?v=${videoId}` });
+            const { items } = await client.dataset(run.defaultDatasetId).listItems();
+            if (items && items.length > 0 && (items[0] as any).data) {
+              transcript = (items[0] as any).data.map((item: any) => ({
+                offset: parseFloat(item.start) * 1000,
+                duration: parseFloat(item.dur) * 1000,
+                text: item.text,
+              }));
+              console.log(`[Info] Fast transcript extracted via Apify for ${videoId}`);
+              apifySuccess = true;
+              providerUsed = "apify";
             }
+          } catch (apifyErr: any) {
+            console.log(`[Info] Apify transcript fallback failed: ${apifyErr.message}`);
+          }
         }
-        
+
         if (!apifySuccess) {
-            console.log(`[Info] Apify not available or failed, falling back to yt-dlp...`);
-            const ytDlpPath = path.join(os.tmpdir(), 'yt-dlp');
-            if (!fs.existsSync(ytDlpPath)) {
-                console.log("[Info] Downloading yt-dlp binary for transcript fallback...");
-                await execAsync(`curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o "${ytDlpPath}" && chmod a+rx "${ytDlpPath}"`);
+          console.log(`[Info] Apify not available or failed, falling back to yt-dlp...`);
+          const ytDlpPath = path.join(os.tmpdir(), "yt-dlp");
+          if (!fs.existsSync(ytDlpPath)) {
+            console.log("[Info] Downloading yt-dlp binary for transcript fallback...");
+            await execAsync(
+              `curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o "${ytDlpPath}" && chmod a+rx "${ytDlpPath}"`
+            );
+          }
+
+          const outputDir = path.join(os.tmpdir(), "downloads");
+          if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir);
+
+          const subFilePrefix = path.join(outputDir, `sub_${videoId}_${Date.now()}`);
+          try {
+            await execAsync(
+              `"${ytDlpPath}" --write-auto-sub --sub-format json3 --sub-lang en --skip-download -o "${subFilePrefix}.%(ext)s" "https://www.youtube.com/watch?v=${videoId}"`
+            );
+          } catch (execErr) {
+            if (ytError && ytError.message && ytError.message.includes("disabled")) {
+              throw new Error(
+                "Transcripts are disabled on this video. Switch the Video Provider to Groq or Gemini to transcribe directly."
+              );
             }
-            
-            const outputDir = path.join(os.tmpdir(), 'downloads');
-            if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir);
-            
-            const subFilePrefix = path.join(outputDir, `sub_${videoId}_${Date.now()}`);
-            try {
-               await execAsync(`"${ytDlpPath}" --write-auto-sub --sub-format json3 --sub-lang en --skip-download -o "${subFilePrefix}.%(ext)s" "https://www.youtube.com/watch?v=${videoId}"`);
-            } catch (execErr) {
-               if (ytError && ytError.message && ytError.message.includes('disabled')) {
-                 throw new Error("Transcripts are disabled on this video. Please use a different video, or use Deep AI Mode to generate a transcript from the audio.");
-               }
-               throw new Error("Failed to download subtitles. The video might not have English subtitles or might be restricted.");
-            }
-        
-        const subFile = `${subFilePrefix}.en.json3`;
-        if (fs.existsSync(subFile)) {
-           const data = JSON.parse(fs.readFileSync(subFile, 'utf8'));
-           transcript = [];
-           for (const event of data.events) {
-             if (event.segs) {
-                const text = event.segs.map(s => s.utf8).join('').trim();
-                if (text && text !== '\n') {
-                   transcript.push({
-                      text: text.replace(/\n/g, ' '),
-                      offset: event.tStartMs,
-                      duration: event.dDurationMs || 0
-                   });
+            throw new Error("Failed to download subtitles. Try switching Video Provider to Apify, Groq, or Gemini.");
+          }
+
+          const subFile = `${subFilePrefix}.en.json3`;
+          if (fs.existsSync(subFile)) {
+            const data = JSON.parse(fs.readFileSync(subFile, "utf8"));
+            transcript = [];
+            for (const event of data.events) {
+              if (event.segs) {
+                const text = event.segs.map((s: any) => s.utf8).join("").trim();
+                if (text && text !== "\n") {
+                  transcript.push({
+                    text: text.replace(/\n/g, " "),
+                    offset: event.tStartMs,
+                    duration: event.dDurationMs || 0,
+                  });
                 }
-             }
-           }
-           fs.unlinkSync(subFile);
-        } else {
-           throw new Error("Subtitle file not found after yt-dlp execution.");
-        }
+              }
+            }
+            fs.unlinkSync(subFile);
+            providerUsed = "yt-dlp";
+          } else {
+            throw new Error("Subtitle file not found after yt-dlp execution.");
+          }
         }
       }
-      const result = { transcript, isPreformatted: false }; transcriptCache.set(videoId, result); saveCacheToDisk(); res.json(result);
+      const result = { transcript, isPreformatted: false, providerUsed };
+      transcriptCache.set(cacheKey, result);
+      saveCacheToDisk();
+      res.json(result);
     } catch (e: any) {
       res.status(404).json({ error: e.message || "Failed to fetch transcript" });
     }
@@ -828,7 +980,7 @@ async function startServer() {
 
   app.post("/api/format-transcript", express.json(), async (req, res) => {
     try {
-      const { text } = req.body;
+      const { text, provider } = req.body;
       if (!text || typeof text !== "string") return res.status(400).json({ error: "Missing text" });
 
       const prompt = `You are an expert editor. Please add proper punctuation (periods, commas, question marks) and natural paragraph breaks (blank lines) to the following transcript. DO NOT change, add, or remove ANY words. Only alter the casing and punctuation. Return ONLY the formatted transcript text with no preamble or commentary.\n\nTranscript:\n${text}`;
@@ -837,6 +989,7 @@ async function startServer() {
         userPrompt: prompt,
         temperature: 0.1,
         maxTokens: 4096,
+        provider: normalizeProvider(provider),
       });
 
       res.json({ formattedText: content, modelUsed });
@@ -847,7 +1000,7 @@ async function startServer() {
 
   app.post("/api/check-script", express.json(), async (req, res) => {
     try {
-      const { text } = req.body;
+      const { text, provider } = req.body;
       if (!text || typeof text !== "string") return res.status(400).json({ error: "Missing text" });
 
       const systemPrompt = `You are an expert speech script proofreader and phonetic correction AI for public speaking.
@@ -872,6 +1025,7 @@ Respond STRICTLY with valid JSON in this exact structure:
         temperature: 0.0,
         jsonMode: true,
         maxTokens: 4096,
+        provider: normalizeProvider(provider),
       });
 
       const parsed = extractJson<{ correctedText?: string; corrections?: any[] }>(content);
@@ -894,88 +1048,197 @@ Respond STRICTLY with valid JSON in this exact structure:
     }
   });
 
-  app.post("/api/transcribe-audio", express.json({ limit: "25mb" }), async (req, res) => {
-    try {
-      const { audioBase64, mimeType, includeTimestamps } = req.body;
-      if (!audioBase64) return res.status(400).json({ error: "Missing audioBase64" });
+  async function transcribeWithGroq(
+    buffer: Buffer,
+    cleanMime: string,
+    ext: string,
+    includeTimestamps: boolean
+  ) {
+    const groqKey = process.env.GROQ_API_KEY?.trim();
+    if (!groqKey) throw new Error("GROQ_API_KEY is not configured on the server.");
+    const fileObj = await toFile(buffer, `dictation.${ext}`, { type: cleanMime });
+    const groq = new Groq({ apiKey: groqKey });
 
-      if (!process.env.GROQ_API_KEY) {
-        return res.status(500).json({ error: "GROQ_API_KEY is not configured on server." });
+    if (includeTimestamps) {
+      const models = ["whisper-large-v3-turbo", "whisper-large-v3"] as const;
+      let lastErr: any = null;
+      for (const model of models) {
+        try {
+          const transcription: any = await groq.audio.transcriptions.create({
+            file: fileObj,
+            model,
+            response_format: "verbose_json",
+            timestamp_granularities: ["word", "segment"],
+            language: "en",
+          } as any);
+          return {
+            text: transcription.text || "",
+            duration: typeof transcription.duration === "number" ? transcription.duration : 0,
+            words: Array.isArray(transcription.words) ? transcription.words : [],
+            segments: Array.isArray(transcription.segments) ? transcription.segments : [],
+            modelUsed: model,
+          };
+        } catch (err: any) {
+          lastErr = err;
+          const status = err?.status || err?.statusCode;
+          if (status === 429 || status === 503) {
+            console.warn(`[transcribe-audio] ${model} rate/availability (${status}), trying fallback...`);
+            continue;
+          }
+          console.warn(`[transcribe-audio] verbose_json failed on ${model}, falling back to json:`, err?.message || err);
+          break;
+        }
       }
 
-      // Safely strip data URI header regardless of parameters like codecs=opus
+      try {
+        const fallback = await groq.audio.transcriptions.create({
+          file: fileObj,
+          model: "whisper-large-v3-turbo",
+          response_format: "json",
+          language: "en",
+        });
+        return {
+          text: fallback.text || "",
+          duration: 0,
+          words: [],
+          segments: [],
+          modelUsed: "whisper-large-v3-turbo",
+        };
+      } catch (fallbackErr: any) {
+        throw lastErr || fallbackErr;
+      }
+    }
+
+    const transcription = await groq.audio.transcriptions.create({
+      file: fileObj,
+      model: "whisper-large-v3-turbo",
+      response_format: "json",
+      language: "en",
+    });
+
+    return {
+      text: transcription.text || "",
+      modelUsed: "whisper-large-v3-turbo",
+    };
+  }
+
+  async function transcribeWithGemini(
+    base64Data: string,
+    cleanMime: string,
+    includeTimestamps: boolean
+  ) {
+    const geminiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!geminiKey) throw new Error("GEMINI_API_KEY is not configured on the server.");
+    const ai = new GoogleGenAI({ apiKey: geminiKey });
+
+    if (!includeTimestamps) {
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: [
+          { inlineData: { data: base64Data, mimeType: cleanMime } },
+          { text: "Transcribe this English speech audio verbatim. Return ONLY the plain spoken text with no commentary or timestamps." },
+        ],
+        config: { temperature: 0.1 },
+      });
+      return {
+        text: stripThinkTags(response.text || ""),
+        modelUsed: "gemini-2.5-flash",
+      };
+    }
+
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [
+        { inlineData: { data: base64Data, mimeType: cleanMime } },
+        {
+          text: `Transcribe this English speech audio verbatim, including any filler words (um, uh, like) and estimated word-level start/end timestamps in seconds.
+Respond STRICTLY with valid JSON in this exact format:
+{
+  "text": "<full verbatim transcript>",
+  "duration": <total audio duration in seconds>,
+  "words": [
+    { "word": "<word>", "start": 0.12, "end": 0.45 }
+  ]
+}`,
+        },
+      ],
+      config: {
+        temperature: 0.1,
+        responseMimeType: "application/json",
+      },
+    });
+
+    const parsed = extractJson<{
+      text?: string;
+      duration?: number;
+      words?: Array<{ word?: string; start?: number; end?: number }>;
+    }>(response.text || "");
+
+    const words = Array.isArray(parsed.words)
+      ? parsed.words
+          .filter((w) => w && typeof w.word === "string" && w.word.trim().length > 0)
+          .map((w) => ({
+            word: String(w.word).trim(),
+            start: Number(w.start) || 0,
+            end: Number(w.end) || Number(w.start) || 0,
+          }))
+      : [];
+
+    return {
+      text: String(parsed.text || words.map((w) => w.word).join(" ")).trim(),
+      duration: typeof parsed.duration === "number" ? parsed.duration : 0,
+      words,
+      segments: [],
+      modelUsed: "gemini-2.5-flash",
+    };
+  }
+
+  app.post("/api/transcribe-audio", express.json({ limit: "25mb" }), async (req, res) => {
+    try {
+      const { audioBase64, mimeType, includeTimestamps, provider: rawProvider } = req.body;
+      if (!audioBase64) return res.status(400).json({ error: "Missing audioBase64" });
+
+      const provider = normalizeProvider(rawProvider);
       const base64Data = audioBase64.includes(",") ? audioBase64.split(",")[1] : audioBase64;
       const buffer = Buffer.from(base64Data, "base64");
-
       const cleanMime = mimeType ? mimeType.split(";")[0] : "audio/webm";
       const ext = cleanMime.includes("mp4") || cleanMime.includes("m4a") ? "m4a" : cleanMime.includes("wav") ? "wav" : "webm";
 
-      const fileObj = await toFile(buffer, `dictation.${ext}`, { type: cleanMime });
-      const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+      if (provider === "gemini") {
+        const result = await transcribeWithGemini(base64Data, cleanMime, Boolean(includeTimestamps));
+        return res.json(result);
+      }
 
-      if (includeTimestamps) {
-        const models = ["whisper-large-v3-turbo", "whisper-large-v3"] as const;
-        let lastErr: any = null;
-        for (const model of models) {
-          try {
-            const transcription: any = await groq.audio.transcriptions.create({
-              file: fileObj,
-              model,
-              response_format: "verbose_json",
-              timestamp_granularities: ["word", "segment"],
-              language: "en",
-            } as any);
-            return res.json({
-              text: transcription.text || "",
-              duration: typeof transcription.duration === "number" ? transcription.duration : 0,
-              words: Array.isArray(transcription.words) ? transcription.words : [],
-              segments: Array.isArray(transcription.segments) ? transcription.segments : [],
-              modelUsed: model,
-            });
-          } catch (err: any) {
-            lastErr = err;
-            const status = err?.status || err?.statusCode;
-            if (status === 429 || status === 503) {
-              console.warn(`[transcribe-audio] ${model} rate/availability (${status}), trying fallback...`);
-              continue;
-            }
-            console.warn(`[transcribe-audio] verbose_json failed on ${model}, falling back to standard json:`, err?.message || err);
-            break;
-          }
-        }
+      if (provider === "groq") {
+        const result = await transcribeWithGroq(buffer, cleanMime, ext, Boolean(includeTimestamps));
+        return res.json(result);
+      }
 
-        // Graceful fallback to standard json transcription if verbose_json failed for non-rate reasons
+      // Auto: Groq Whisper primary, Gemini fallback
+      if (process.env.GROQ_API_KEY?.trim()) {
         try {
-          const fallback = await groq.audio.transcriptions.create({
-            file: fileObj,
-            model: "whisper-large-v3-turbo",
-            response_format: "json",
-            language: "en",
-          });
-          return res.json({
-            text: fallback.text || "",
-            duration: 0,
-            words: [],
-            segments: [],
-            modelUsed: "whisper-large-v3-turbo",
-          });
-        } catch (fallbackErr: any) {
-          throw lastErr || fallbackErr;
+          const result = await transcribeWithGroq(buffer, cleanMime, ext, Boolean(includeTimestamps));
+          return res.json(result);
+        } catch (groqErr: any) {
+          if (process.env.GEMINI_API_KEY?.trim()) {
+            console.warn("[transcribe-audio] Groq failed, falling back to Gemini:", groqErr?.message || groqErr);
+            const result = await transcribeWithGemini(base64Data, cleanMime, Boolean(includeTimestamps));
+            return res.json(result);
+          }
+          throw groqErr;
         }
       }
 
-      const transcription = await groq.audio.transcriptions.create({
-        file: fileObj,
-        model: "whisper-large-v3-turbo",
-        response_format: "json",
-        language: "en",
-      });
+      if (process.env.GEMINI_API_KEY?.trim()) {
+        const result = await transcribeWithGemini(base64Data, cleanMime, Boolean(includeTimestamps));
+        return res.json(result);
+      }
 
-      res.json({ text: transcription.text || "" });
+      return res.status(500).json({ error: "Neither GROQ_API_KEY nor GEMINI_API_KEY is configured on server." });
     } catch (err: any) {
       if (err?.status === 429 || err?.message?.includes("Rate limit")) {
-        console.warn("[transcribe-audio] Groq API rate limit reached (429). Returning rateLimited status.");
-        return res.status(429).json({ error: "Groq Whisper API rate limit reached. Backing off.", rateLimited: true });
+        console.warn("[transcribe-audio] Rate limit reached (429).");
+        return res.status(429).json({ error: "STT API rate limit reached. Try switching provider or waiting a moment.", rateLimited: true });
       }
       console.error("[Error] transcribe-audio failed:", err);
       res.status(500).json({ error: err.message || "Audio transcription failed" });
@@ -1055,6 +1318,7 @@ CRITICAL STYLE RULES:
         userPrompt: prompt,
         temperature: 0.7,
         maxTokens: 4096,
+        provider: normalizeProvider(req.body?.provider),
       });
 
       res.json({ text: content, scenario: randomScenario, isProfessional, modelUsed });
