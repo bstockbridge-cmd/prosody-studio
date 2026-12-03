@@ -1369,7 +1369,7 @@ export default function App() {
         ? `Preparing chunk analysis from ${formatSeconds(activeStart)}...`
         : !useDeepAudioPipeline
           ? videoProvider === 'gemini'
-            ? 'Transcribing YouTube video via Gemini 2.5 Flash...'
+            ? 'Transcribing YouTube video via Gemini 3.x...'
             : videoProvider === 'apify'
               ? 'Extracting transcript via Apify...'
               : 'Extracting instant transcript...'

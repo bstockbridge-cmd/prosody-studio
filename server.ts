@@ -494,6 +494,73 @@ const ALLOWED_TEXT_MODELS = [
   "openai/gpt-oss-20b",
 ] as const;
 
+const GEMINI_TEXT_MODELS = Array.from(
+  new Set([
+    ...(process.env.GEMINI_MODEL?.trim() ? [process.env.GEMINI_MODEL.trim()] : []),
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.1-flash-lite",
+  ])
+);
+
+const GEMINI_STT_PLAIN_MODELS = [
+  "gemini-3.5-transcribe",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+] as const;
+
+const GEMINI_COOLDOWN_MS = 45_000;
+const geminiCooldownUntil = new Map<string, number>();
+
+async function runGeminiGenerateContent(opts: {
+  models: readonly string[];
+  contents: any;
+  config?: Record<string, any>;
+}): Promise<{ text: string; modelUsed: string }> {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!geminiKey) {
+    throw new Error("GEMINI_API_KEY is not configured on the server.");
+  }
+
+  const ai = new GoogleGenAI({ apiKey: geminiKey });
+  const now = Date.now();
+  const ready = opts.models.filter((m) => (geminiCooldownUntil.get(m) ?? 0) <= now);
+  const candidates = ready.length > 0 ? ready : [...opts.models];
+
+  let lastError: any = null;
+  for (const model of candidates) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: opts.contents,
+        ...(opts.config ? { config: opts.config } : {}),
+      });
+      const text = stripThinkTags(response.text || "");
+      if (text) {
+        return { text, modelUsed: model };
+      }
+      lastError = new Error(`Empty response from ${model}`);
+    } catch (err: any) {
+      lastError = err;
+      const status = err?.status || err?.statusCode;
+      const msg = String(err?.message || "");
+      const isQuotaOrDemand =
+        status === 429 ||
+        status === 503 ||
+        msg.includes("RESOURCE_EXHAUSTED") ||
+        msg.includes("UNAVAILABLE");
+      const retryable = isQuotaOrDemand || status === 500 || status === 404 || status === 400 || !status;
+      if (isQuotaOrDemand) {
+        geminiCooldownUntil.set(model, Date.now() + GEMINI_COOLDOWN_MS);
+      }
+      console.warn(`[Gemini] ${model} failed (${status || msg}), trying next...`);
+      if (!retryable) break;
+    }
+  }
+
+  throw lastError || new Error("All Gemini 3.x models failed.");
+}
+
 function stripThinkTags(raw: string): string {
   return raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 }
@@ -587,22 +654,18 @@ async function runTextPrompt(opts: {
 
   if (provider !== "groq" && geminiKey) {
     try {
-      const ai = new GoogleGenAI({ apiKey: geminiKey });
       const combinedPrompt = opts.systemPrompt
         ? `${opts.systemPrompt}\n\n${opts.userPrompt}`
         : opts.userPrompt;
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+      const { text, modelUsed } = await runGeminiGenerateContent({
+        models: GEMINI_TEXT_MODELS,
         contents: combinedPrompt,
         config: {
           temperature: opts.temperature ?? 0.2,
           ...(opts.jsonMode ? { responseMimeType: "application/json" } : {}),
         },
       });
-      const content = stripThinkTags(response.text || "");
-      if (content) {
-        return { content, modelUsed: "gemini-2.5-flash" };
-      }
+      return { content: text, modelUsed };
     } catch (err: any) {
       lastError = err;
       console.error("[runTextPrompt] Gemini failed:", err?.message || err);
@@ -623,6 +686,8 @@ async function startServer() {
       groqConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       apifyConfigured: Boolean(process.env.APIFY_API_TOKEN?.trim()),
+      geminiModels: GEMINI_TEXT_MODELS,
+      groqModels: ALLOWED_TEXT_MODELS,
     });
   });
 
@@ -749,10 +814,9 @@ async function startServer() {
           ? videoId
           : `https://www.youtube.com/watch?v=${videoId}`;
 
-        console.log(`[Info] Using Gemini 2.5 Flash to transcribe YouTube video: ${ytUrl}`);
-        const ai = new GoogleGenAI({ apiKey: geminiKey });
-        const response = await ai.models.generateContent({
-          model: "gemini-2.5-flash",
+        console.log(`[Info] Using Gemini 3.x (${GEMINI_TEXT_MODELS[0]}) to transcribe YouTube video: ${ytUrl}`);
+        const { text: rawResponse, modelUsed } = await runGeminiGenerateContent({
+          models: GEMINI_TEXT_MODELS,
           contents: [
             {
               fileData: {
@@ -777,7 +841,7 @@ Respond STRICTLY with valid JSON in this exact shape:
         });
 
         const parsed = extractJson<{ segments?: Array<{ startSec?: number; text?: string }> }>(
-          response.text || ""
+          rawResponse
         );
         const rawSegments = Array.isArray(parsed.segments) ? parsed.segments : [];
         const transcript = rawSegments
@@ -792,7 +856,7 @@ Respond STRICTLY with valid JSON in this exact shape:
           return res.status(404).json({ error: "Gemini returned an empty transcript for this video." });
         }
 
-        const result = { transcript, isPreformatted: true, providerUsed: "gemini" };
+        const result = { transcript, isPreformatted: true, providerUsed: "gemini", modelUsed };
         transcriptCache.set(cacheKey, result);
         saveCacheToDisk();
         return res.json(result);
@@ -1127,13 +1191,9 @@ Respond STRICTLY with valid JSON in this exact structure:
     cleanMime: string,
     includeTimestamps: boolean
   ) {
-    const geminiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!geminiKey) throw new Error("GEMINI_API_KEY is not configured on the server.");
-    const ai = new GoogleGenAI({ apiKey: geminiKey });
-
     if (!includeTimestamps) {
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+      const { text, modelUsed } = await runGeminiGenerateContent({
+        models: GEMINI_STT_PLAIN_MODELS,
         contents: [
           { inlineData: { data: base64Data, mimeType: cleanMime } },
           { text: "Transcribe this English speech audio verbatim. Return ONLY the plain spoken text with no commentary or timestamps." },
@@ -1141,13 +1201,13 @@ Respond STRICTLY with valid JSON in this exact structure:
         config: { temperature: 0.1 },
       });
       return {
-        text: stripThinkTags(response.text || ""),
-        modelUsed: "gemini-2.5-flash",
+        text,
+        modelUsed,
       };
     }
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+    const { text: rawResponse, modelUsed } = await runGeminiGenerateContent({
+      models: GEMINI_TEXT_MODELS,
       contents: [
         { inlineData: { data: base64Data, mimeType: cleanMime } },
         {
@@ -1172,7 +1232,7 @@ Respond STRICTLY with valid JSON in this exact format:
       text?: string;
       duration?: number;
       words?: Array<{ word?: string; start?: number; end?: number }>;
-    }>(response.text || "");
+    }>(rawResponse);
 
     const words = Array.isArray(parsed.words)
       ? parsed.words
@@ -1189,7 +1249,7 @@ Respond STRICTLY with valid JSON in this exact format:
       duration: typeof parsed.duration === "number" ? parsed.duration : 0,
       words,
       segments: [],
-      modelUsed: "gemini-2.5-flash",
+      modelUsed,
     };
   }
 

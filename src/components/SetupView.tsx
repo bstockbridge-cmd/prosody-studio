@@ -130,7 +130,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
     auto: 'Fast captions → Apify → yt-dlp fallback (TED uses Apify)',
     apify: 'Apify cloud actors for YouTube & TED Talks',
     groq: 'Groq Whisper audio sync + phonetic alignment',
-    gemini: 'Gemini 2.5 Flash direct YouTube multimodal transcription',
+    gemini: 'Gemini 3.x Flash-Lite / 3.8 YouTube multimodal transcription',
   };
 
   return (
