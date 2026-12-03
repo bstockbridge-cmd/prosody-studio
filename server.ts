@@ -775,15 +775,15 @@ async function startServer() {
 
     const formatTedParagraphs = (rawText: string) => {
       let paragraphs = rawText.split("\n").filter((p) => p.trim());
-      if (paragraphs.length > 0 && paragraphs.some((p) => p.length > 500)) {
+      if (paragraphs.length > 0 && paragraphs.some((p) => p.length > 220)) {
         const refined: string[] = [];
         for (const p of paragraphs) {
-          if (p.length > 500) {
+          if (p.length > 220) {
             const sentences = p.match(/[^.!?]+[.!?]+["']?(?=\s|$)/g) || [p];
             let current = "";
             for (const s of sentences) {
               current += (current ? " " : "") + s.trim();
-              if (current.length > 350) {
+              if (current.length > 140) {
                 refined.push(current);
                 current = "";
               }
@@ -825,7 +825,7 @@ async function startServer() {
               },
             },
             {
-              text: `Transcribe the spoken English speech in this video into natural 1-2 sentence timestamped segments for public speaking practice.
+              text: `Transcribe the spoken English speech in this video into short, bite-sized 1-sentence timestamped segments (about 15–30 words or 6–12 seconds each) for shadowing and looping practice.
 Respond STRICTLY with valid JSON in this exact shape:
 {
   "segments": [
@@ -1047,7 +1047,7 @@ Respond STRICTLY with valid JSON in this exact shape:
       const { text, provider } = req.body;
       if (!text || typeof text !== "string") return res.status(400).json({ error: "Missing text" });
 
-      const prompt = `You are an expert editor. Please add proper punctuation (periods, commas, question marks) and natural paragraph breaks (blank lines) to the following transcript. DO NOT change, add, or remove ANY words. Only alter the casing and punctuation. Return ONLY the formatted transcript text with no preamble or commentary.\n\nTranscript:\n${text}`;
+      const prompt = `You are an expert speech coach and editor. Add proper punctuation (periods, commas, question marks) and break the transcript into short, bite-sized speaking chunks of 1-2 sentences (~18-32 words per chunk) separated by blank lines so the speaker can easily pause, replay, and loop sections. DO NOT change, add, or remove ANY words. Only alter casing, punctuation, and blank-line paragraph breaks. Return ONLY the formatted transcript text with no preamble or commentary.\n\nTranscript:\n${text}`;
 
       const { content, modelUsed } = await runTextPrompt({
         userPrompt: prompt,
@@ -1361,10 +1361,10 @@ Respond STRICTLY with valid JSON in this exact format:
       const SCENARIOS = isProfessional ? PROFESSIONAL_SCENARIOS : CREATIVE_SCENARIOS;
       const randomScenario = SCENARIOS[Math.floor(Math.random() * SCENARIOS.length)];
 
-      const prompt = `Generate a single short 3-4 sentence paragraph for English pronunciation practice. 
+      const prompt = `Generate 3 short, bite-sized practice chunks (1-2 sentences each, separated by blank lines, ~20-30 words per chunk) that form a cohesive mini-monologue for English pronunciation practice.
 The scenario/topic should be: "${randomScenario}".
 
-The paragraph must contain natural opportunities for connected speech:
+The chunks must contain natural opportunities for connected speech:
 - Consonant to vowel linking (e.g., 'aim to', 'go over', 'finish by', 'keep it')
 - Linking /w/ sounds (between words like 'go out', 'who is', 'blue ink', 'you are')
 - Linking /j/ sounds (between words like 'my office', 'three o'clock', 'she asks', 'day in')
@@ -1372,7 +1372,7 @@ The paragraph must contain natural opportunities for connected speech:
 CRITICAL STYLE RULES:
 1. Do NOT start with cliché or overused phrases like "I'm going out to meet a potential client" or "Can I make an appointment". Use unique, fresh, and varied sentence starters.
 2. The tone should match the scenario: if professional (${isProfessional ? 'Yes' : 'No'}), keep it realistic for business; if creative/casual (${!isProfessional ? 'Yes' : 'No'}), make it engaging, lively, humorous, or cozy depending on the topic.
-3. Return ONLY the text paragraph, with absolutely no extra formatting, introduction, markdown, quotes, or commentary.`;
+3. Separate the chunks with blank lines (\n\n) and return ONLY the text, with absolutely no extra formatting, numbering, introduction, markdown, quotes, or commentary.`;
 
       const { content, modelUsed } = await runTextPrompt({
         userPrompt: prompt,

@@ -8,6 +8,7 @@ import {
   MousePointerClick,
   Redo2,
   RotateCcw,
+  Scissors,
   Sparkles,
   Trash2,
   Undo2,
@@ -36,6 +37,7 @@ interface StudioToolbarProps {
   onToggleControls: () => void;
   canvasFontScale: number;
   onChangeCanvasFontScale: (next: number) => void;
+  onSplitIntoShortChunks: () => void;
   isDarkMode: boolean;
 }
 
@@ -60,6 +62,7 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
   onToggleControls,
   canvasFontScale,
   onChangeCanvasFontScale,
+  onSplitIntoShortChunks,
   isDarkMode,
 }) => {
   const [activeInfo, setActiveInfo] = useState<ActiveTool | null>(null);
@@ -240,6 +243,16 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
 
             {isControlsVisible && (
               <>
+                <button
+                  type="button"
+                  onClick={onSplitIntoShortChunks}
+                  title="Split long paragraphs into shorter bite-sized chunks for easier replay & looping"
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-white/5 dark:hover:bg-white/10 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-white/10 flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Scissors className="w-3.5 h-3.5 text-amber-600 dark:text-[#ffb800]" />
+                  <span className="hidden md:inline">Split Chunks</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={onToggleLegend}

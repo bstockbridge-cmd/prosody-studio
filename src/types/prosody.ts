@@ -163,3 +163,7 @@ export interface VideoPlayerHandle {
 }
 
 export type WordStyleRenderer = (index: number) => React.CSSProperties;
+
+export interface PracticeTelemetryBridge {
+  subscribe: (cb: (level: number, elapsedSec: number) => void) => () => void;
+}

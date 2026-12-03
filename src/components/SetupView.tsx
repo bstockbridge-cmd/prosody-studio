@@ -8,6 +8,7 @@ import {
   Link2,
   Mic,
   RefreshCw,
+  Scissors,
   Sparkles,
   Trash2,
   Undo2,
@@ -76,6 +77,7 @@ interface SetupViewProps {
     value: ProviderPreferences[K]
   ) => void;
   polishModelUsed: string | null;
+  onSplitIntoShortChunks: () => void;
 }
 
 export const SetupView: React.FC<SetupViewProps> = ({
@@ -123,6 +125,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   providerPrefs,
   onChangeProviderPref,
   polishModelUsed,
+  onSplitIntoShortChunks,
 }) => {
   const metrics = computeScriptMetrics(inputText);
 
@@ -404,6 +407,17 @@ export const SetupView: React.FC<SetupViewProps> = ({
             >
               <Check className="w-3.5 h-3.5" />
               {isCheckingScript ? 'Checking Logic...' : 'AI Logic Check'}
+            </button>
+
+            <button
+              type="button"
+              onClick={onSplitIntoShortChunks}
+              disabled={!inputText.trim() || isDictating}
+              title="Break long paragraphs into shorter bite-sized chunks for easier replay and looping"
+              className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-gray-200/70 hover:bg-gray-300/80 dark:bg-white/10 dark:hover:bg-white/15 text-gray-800 dark:text-gray-200 disabled:opacity-40 flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
+            >
+              <Scissors className="w-3.5 h-3.5 text-amber-600 dark:text-[#ffb800]" />
+              <span>Split Short Chunks</span>
             </button>
 
             {polishModelUsed && (

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   ChevronDown,
@@ -10,14 +10,18 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { PracticeTake, ProviderHealth, SttProvider } from '../types/prosody';
+import type {
+  PracticeTake,
+  PracticeTelemetryBridge,
+  ProviderHealth,
+  SttProvider,
+} from '../types/prosody';
 import { formatSeconds } from '../utils/prosodyEngine';
 import { ProviderSelector } from './ProviderSelector';
 
 interface PracticeRecorderBarProps {
   isRecording: boolean;
-  recordingSeconds: number;
-  micVolumeLevel: number;
+  telemetryBridge: PracticeTelemetryBridge;
   takes: PracticeTake[];
   activeTakeId: string | null;
   onSelectTake: (id: string) => void;
@@ -37,8 +41,7 @@ const TAKE_SPEEDS = [0.85, 1, 1.15];
 
 export const PracticeRecorderBar: React.FC<PracticeRecorderBarProps> = ({
   isRecording,
-  recordingSeconds,
-  micVolumeLevel,
+  telemetryBridge,
   takes,
   activeTakeId,
   onSelectTake,
@@ -56,6 +59,20 @@ export const PracticeRecorderBar: React.FC<PracticeRecorderBarProps> = ({
   const [isAnalysisExpanded, setIsAnalysisExpanded] = useState(true);
   const [takePlaybackRate, setTakePlaybackRate] = useState(1);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const recTimerRef = useRef<HTMLSpanElement | null>(null);
+  const meterBarRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isRecording) return;
+    return telemetryBridge.subscribe((level, elapsedSec) => {
+      if (recTimerRef.current) {
+        recTimerRef.current.textContent = formatSeconds(elapsedSec);
+      }
+      if (meterBarRef.current) {
+        meterBarRef.current.style.width = `${Math.max(8, level)}%`;
+      }
+    });
+  }, [isRecording, telemetryBridge]);
 
   const activeTake = takes.find((t) => t.id === activeTakeId) || takes[takes.length - 1] || null;
   const analysis = activeTake?.analysis;
@@ -99,7 +116,9 @@ export const PracticeRecorderBar: React.FC<PracticeRecorderBarProps> = ({
               {isRecording ? (
                 <>
                   <Square className="w-3.5 h-3.5 fill-current" />
-                  <span>Stop Rec ({formatSeconds(recordingSeconds)})</span>
+                  <span>
+                    Stop Rec (<span ref={recTimerRef}>0:00</span>)
+                  </span>
                 </>
               ) : (
                 <>
@@ -116,8 +135,9 @@ export const PracticeRecorderBar: React.FC<PracticeRecorderBarProps> = ({
                 </span>
                 <div className="w-14 h-2 bg-gray-200 dark:bg-white/10 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-emerald-500 transition-all duration-75"
-                    style={{ width: `${Math.max(8, micVolumeLevel)}%` }}
+                    ref={meterBarRef}
+                    className="h-full bg-emerald-500"
+                    style={{ width: '8%' }}
                   />
                 </div>
               </div>

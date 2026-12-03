@@ -203,12 +203,151 @@ export function autoAnnotateIntonation(text: string, chunksInput?: ParsedChunk[]
   return wordStates;
 }
 
+export function splitTextIntoShortChunks(
+  text: string,
+  targetChars = 140,
+  maxChars = 220
+): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+
+  // 1. Try breaking cleanly at sentence boundaries
+  const sentences = clean.match(/[^.!?]+[.!?]+["']?(?=\s|$)|[^.!?]+$/g) || [clean];
+  const sentenceGrouped: string[] = [];
+  let buf = '';
+  for (const s of sentences) {
+    const trimmed = s.trim();
+    if (!trimmed) continue;
+    if (!buf) {
+      buf = trimmed;
+    } else if (buf.length + 1 + trimmed.length <= targetChars + 40) {
+      buf += ' ' + trimmed;
+    } else {
+      sentenceGrouped.push(buf);
+      buf = trimmed;
+    }
+  }
+  if (buf) sentenceGrouped.push(buf);
+
+  // 2. Subdivide any chunk still > maxChars at clause punctuation or word boundaries
+  const finalChunks: string[] = [];
+  for (const chunk of sentenceGrouped) {
+    if (chunk.length <= maxChars) {
+      finalChunks.push(chunk);
+      continue;
+    }
+
+    const words = chunk.split(' ');
+    let cur = '';
+    for (const w of words) {
+      if (!cur) {
+        cur = w;
+        continue;
+      }
+      const next = `${cur} ${w}`;
+      const endsClause = /[,;:—–-]$/.test(cur);
+      if (next.length > maxChars || (cur.length >= targetChars && endsClause)) {
+        finalChunks.push(cur);
+        cur = w;
+      } else {
+        cur = next;
+      }
+    }
+    if (cur) finalChunks.push(cur);
+  }
+
+  // Merge tiny trailing fragment (< 40 chars) into previous chunk if total stays reasonable
+  if (finalChunks.length > 1 && finalChunks[finalChunks.length - 1].length < 40) {
+    const last = finalChunks.pop()!;
+    if (finalChunks[finalChunks.length - 1].length + 1 + last.length <= maxChars + 35) {
+      finalChunks[finalChunks.length - 1] += ' ' + last;
+    } else {
+      finalChunks.push(last);
+    }
+  }
+
+  return finalChunks;
+}
+
+export function groupTimedCaptionItems(
+  items: Array<{ offset: number; duration?: number; text: string }>,
+  isPreformatted = false
+): TranscriptSegment[] {
+  const decodeHtml = (s: string) =>
+    s.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+
+  const grouped: TranscriptSegment[] = [];
+
+  if (isPreformatted) {
+    for (let i = 0; i < items.length; i++) {
+      const startSec = (items[i].offset || 0) / 1000;
+      const nextSec = i + 1 < items.length ? (items[i + 1].offset || 0) / 1000 : startSec + 10;
+      const segDur = Math.max(2, nextSec - startSec);
+      const clean = decodeHtml(items[i].text || '');
+      if (!clean) continue;
+
+      const subChunks = splitTextIntoShortChunks(clean, 140, 220);
+      const totalChars = Math.max(1, subChunks.reduce((acc, c) => acc + c.length, 0));
+      let charCursor = 0;
+      subChunks.forEach((sub) => {
+        const subStart = Math.round(startSec + (charCursor / totalChars) * segDur);
+        grouped.push({ time: subStart, text: sub });
+        charCursor += sub.length;
+      });
+    }
+    return grouped;
+  }
+
+  let currentText = '';
+  let startTime = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (currentText === '') startTime = (item.offset || 0) / 1000;
+    const cleanedText = decodeHtml(item.text || '');
+    if (!cleanedText) continue;
+
+    currentText += (currentText ? ' ' : '') + cleanedText;
+    const isSentenceEnd = /[.?!]["']?$/.test(currentText);
+    const isClauseEnd = /[,;:—]$/.test(currentText);
+    const isLast = i === items.length - 1;
+
+    if (
+      (currentText.length >= 110 && isSentenceEnd) ||
+      (currentText.length >= 155 && isClauseEnd) ||
+      currentText.length >= 220 ||
+      isLast
+    ) {
+      if (currentText.length > 260) {
+        const subChunks = splitTextIntoShortChunks(currentText, 140, 220);
+        const nextSec = i + 1 < items.length ? (items[i + 1].offset || 0) / 1000 : startTime + 12;
+        const span = Math.max(3, nextSec - startTime);
+        const totalChars = Math.max(1, subChunks.reduce((acc, c) => acc + c.length, 0));
+        let charCursor = 0;
+        subChunks.forEach((sub) => {
+          grouped.push({
+            time: Math.round(startTime + (charCursor / totalChars) * span),
+            text: sub,
+          });
+          charCursor += sub.length;
+        });
+      } else {
+        grouped.push({ time: Math.round(startTime), text: currentText });
+      }
+      currentText = '';
+    }
+  }
+
+  return grouped;
+}
+
 export function parseManualTranscript(text: string, videoId: string): {
   talk: ActiveVideoData;
   combinedText: string;
 } {
   const globalTimeRegex = /(?:^|\s)\[?\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{2})\s*\]?(?:\s*-?\s*)?(?:\d+\s*(?:minute[s]?(?:,\s*\d+\s*second[s]?)?|second[s]?))?/g;
-  const groupedTranscript: TranscriptSegment[] = [];
+  const rawGrouped: TranscriptSegment[] = [];
   let lastIndex = 0;
   let currentTime = 0;
   let match: RegExpExecArray | null;
@@ -216,7 +355,7 @@ export function parseManualTranscript(text: string, videoId: string): {
   while ((match = globalTimeRegex.exec(text)) !== null) {
     const textBefore = text.substring(lastIndex, match.index).replace(/\s+/g, ' ').trim();
     if (textBefore) {
-      groupedTranscript.push({ time: currentTime, text: textBefore });
+      rawGrouped.push({ time: currentTime, text: textBefore });
     }
 
     let h = 0;
@@ -236,20 +375,40 @@ export function parseManualTranscript(text: string, videoId: string): {
 
   const textAfter = text.substring(lastIndex).replace(/\s+/g, ' ').trim();
   if (textAfter) {
-    groupedTranscript.push({ time: currentTime, text: textAfter });
+    rawGrouped.push({ time: currentTime, text: textAfter });
   }
 
-  const hasTimestamps = groupedTranscript.length > 1 || (groupedTranscript.length === 1 && groupedTranscript[0].time > 0);
+  const hasTimestamps = rawGrouped.length > 1 || (rawGrouped.length === 1 && rawGrouped[0].time > 0);
+  const groupedTranscript: TranscriptSegment[] = [];
+
   if (!hasTimestamps) {
     const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
     const blocks = normalized.split(/\n+/).map((b) => b.trim()).filter(Boolean);
     let chunkStartTime = 0;
-    groupedTranscript.length = 0;
     blocks.forEach((block) => {
-      groupedTranscript.push({ time: chunkStartTime, text: block });
-      const wordCount = block.split(/\s+/).filter(Boolean).length;
-      chunkStartTime += Math.max(1, Math.round(wordCount / 2.5));
+      const subChunks = splitTextIntoShortChunks(block, 140, 220);
+      subChunks.forEach((sub) => {
+        groupedTranscript.push({ time: chunkStartTime, text: sub });
+        const wordCount = sub.split(/\s+/).filter(Boolean).length;
+        chunkStartTime += Math.max(1, Math.round(wordCount / 2.5));
+      });
     });
+  } else {
+    for (let i = 0; i < rawGrouped.length; i++) {
+      const seg = rawGrouped[i];
+      const nextTime = i + 1 < rawGrouped.length ? rawGrouped[i + 1].time : seg.time + 10;
+      const segDur = Math.max(2, nextTime - seg.time);
+      const subChunks = splitTextIntoShortChunks(seg.text, 140, 220);
+      const totalChars = Math.max(1, subChunks.reduce((acc, c) => acc + c.length, 0));
+      let charCursor = 0;
+      subChunks.forEach((sub) => {
+        groupedTranscript.push({
+          time: Math.round(seg.time + (charCursor / totalChars) * segDur),
+          text: sub,
+        });
+        charCursor += sub.length;
+      });
+    }
   }
 
   const talk: ActiveVideoData = {
@@ -260,9 +419,7 @@ export function parseManualTranscript(text: string, videoId: string): {
     speaker: 'Unknown',
   };
 
-  const combinedText = hasTimestamps
-    ? groupedTranscript.map((t) => t.text).join('\n\n')
-    : text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  const combinedText = groupedTranscript.map((t) => t.text).join('\n\n');
 
   return { talk, combinedText };
 }
@@ -580,4 +737,91 @@ export function countActiveMarks(
   for (const v of wordPacings) if (v > 0) total++;
   for (const v of spaceIntonations) if (v > 0) total++;
   return total;
+}
+
+export function rechunkActiveScriptPreservingMarks(
+  inputText: string,
+  activeTedTalk: ActiveVideoData | null,
+  spaceIntonations: number[]
+): {
+  nextText: string;
+  nextTalk: ActiveVideoData | null;
+  nextChunks: ParsedChunk[];
+  nextCount: number;
+  nextSpaceIntonations: number[];
+} {
+  const normalized = inputText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const rawParagraphs = normalized
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const splitParagraphs: string[] = [];
+  const nextTranscript: TranscriptSegment[] = [];
+  const oldTranscript = activeTedTalk?.transcript || [];
+
+  rawParagraphs.forEach((para, idx) => {
+    const matchedLabel = BOLD_LABELS.find((l) => para.startsWith(l));
+    if (matchedLabel) {
+      const remainder = para.slice(matchedLabel.length).trim();
+      if (remainder.length > 180) {
+        const subs = splitTextIntoShortChunks(remainder, 130, 190);
+        splitParagraphs.push(`${matchedLabel} ${subs[0]}`);
+        subs.slice(1).forEach((s) => splitParagraphs.push(s));
+      } else {
+        splitParagraphs.push(para);
+      }
+      return;
+    }
+
+    const subs = splitTextIntoShortChunks(para, 130, 190);
+    subs.forEach((s) => splitParagraphs.push(s));
+
+    if (oldTranscript[idx]) {
+      const startSec = oldTranscript[idx].time;
+      const nextSec = idx + 1 < oldTranscript.length ? oldTranscript[idx + 1].time : startSec + 12;
+      const segDur = Math.max(2, nextSec - startSec);
+      const totalChars = Math.max(1, subs.reduce((acc, c) => acc + c.length, 0));
+      let charCursor = 0;
+      subs.forEach((sub) => {
+        nextTranscript.push({
+          time: Math.round(startSec + (charCursor / totalChars) * segDur),
+          text: sub,
+        });
+        charCursor += sub.length;
+      });
+    }
+  });
+
+  const nextText = splitParagraphs.join('\n\n');
+  const parsed = doParse(nextText);
+
+  const nextSpaceIntonations = new Array(parsed.count).fill(0);
+  spaceIntonations.slice(0, parsed.count).forEach((v, i) => {
+    nextSpaceIntonations[i] = v;
+  });
+  parsed.chunks.forEach((ch) => {
+    if (ch.type === 'text' && ch.words) {
+      ch.words.forEach((w) => {
+        if (w.isLastInChunk) nextSpaceIntonations[w.index] = 0;
+      });
+    }
+  });
+
+  const nextTalk = activeTedTalk
+    ? {
+        ...activeTedTalk,
+        transcript: nextTranscript.length > 0 ? nextTranscript : activeTedTalk.transcript,
+        originalChunks: undefined,
+        originalText: nextText,
+      }
+    : null;
+
+  return {
+    nextText,
+    nextTalk,
+    nextChunks: parsed.chunks,
+    nextCount: parsed.count,
+    nextSpaceIntonations,
+  };
 }

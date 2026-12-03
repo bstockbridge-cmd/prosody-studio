@@ -25,7 +25,7 @@ interface ProsodyCanvasProps {
   onToggleLoopParagraph: (transcriptIndex: number) => void;
 }
 
-export const ProsodyCanvas: React.FC<ProsodyCanvasProps> = ({
+export const ProsodyCanvas: React.FC<ProsodyCanvasProps> = React.memo(({
   parsedChunks,
   totalWords,
   wordIntonations,
@@ -266,4 +266,4 @@ export const ProsodyCanvas: React.FC<ProsodyCanvasProps> = ({
       </div>
     </div>
   );
-};
+});

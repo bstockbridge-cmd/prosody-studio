@@ -3,6 +3,7 @@ import { ArrowLeft, Eye, Pause, Play, RotateCcw } from 'lucide-react';
 import type {
   ParsedChunk,
   PracticeTake,
+  PracticeTelemetryBridge,
   PrompterWidth,
   ProviderHealth,
   SttProvider,
@@ -32,8 +33,7 @@ interface TeleprompterModalProps {
   formatTime: (s: number) => string;
   onPrompterBlur: (e: React.FocusEvent<HTMLDivElement>) => void;
   isRecording: boolean;
-  recordingSeconds: number;
-  micVolumeLevel: number;
+  telemetryBridge: PracticeTelemetryBridge;
   takes: PracticeTake[];
   activeTakeId: string | null;
   onSelectTake: (id: string) => void;
@@ -59,6 +59,110 @@ const FONT_SIZE_PRESETS = [
   { label: 'XL', rem: 3.6 },
 ];
 
+interface TeleprompterScriptBodyProps {
+  prompterVersion: number;
+  columnWidth: PrompterWidth;
+  fontRem: number;
+  chunksToRender: ParsedChunk[];
+  totalWords: number;
+  wordIntonations: number[];
+  wordPacings: number[];
+  spaceIntonations: number[];
+  isDarkMode: boolean;
+  onPrompterBlur: (e: React.FocusEvent<HTMLDivElement>) => void;
+}
+
+const TeleprompterScriptBody: React.FC<TeleprompterScriptBodyProps> = React.memo(
+  ({
+    prompterVersion,
+    columnWidth,
+    fontRem,
+    chunksToRender,
+    totalWords,
+    wordIntonations,
+    wordPacings,
+    spaceIntonations,
+    isDarkMode,
+    onPrompterBlur,
+  }) => {
+    return (
+      <div
+        key={prompterVersion}
+        className={`${WIDTH_CLASS[columnWidth]} mx-auto font-serif text-gray-800 dark:text-gray-100 focus:outline-none`}
+        style={{ fontSize: `${fontRem}rem`, lineHeight: '1.7', overflowWrap: 'break-word' }}
+        contentEditable={true}
+        suppressContentEditableWarning={true}
+        onBlur={onPrompterBlur}
+      >
+        {chunksToRender.map((chunk, chunkIndex) => {
+          if (chunk.type === 'label') {
+            return (
+              <div
+                key={`label-${chunkIndex}`}
+                className="font-sans font-black text-gray-400 dark:text-gray-600 mt-10 mb-4 block tracking-tight uppercase"
+                style={{ fontSize: `${Math.max(1.2, fontRem * 0.72)}rem` }}
+                data-ignore={true}
+              >
+                {chunk.text}
+              </div>
+            );
+          }
+          if (chunk.type === 'empty_line') {
+            return <div key={`empty-${chunkIndex}`} className="h-10 block" />;
+          }
+          return (
+            <div key={`text-${chunkIndex}`} className="mb-2 block">
+              {(chunk.words || []).map((wordObj, wordIndex) => (
+                <React.Fragment key={`${chunkIndex}-${wordIndex}`}>
+                  <span
+                    className="relative inline-block align-baseline"
+                    style={getWordStyle(
+                      wordIntonations[wordObj.index] || 0,
+                      wordPacings[wordObj.index] || 0,
+                      isDarkMode
+                    )}
+                    data-word-index={wordObj.index}
+                  >
+                    <span className="relative z-10">{wordObj.text}</span>
+                    {wordIntonations[wordObj.index] === 2 && (
+                      <span
+                        className="text-[0.6em] ml-0.5 inline-block align-baseline relative z-10"
+                        data-ignore={true}
+                      >
+                        ↗
+                      </span>
+                    )}
+                    {wordIntonations[wordObj.index] === 3 && (
+                      <span
+                        className="text-[0.6em] ml-0.5 inline-block align-baseline relative z-10"
+                        data-ignore={true}
+                      >
+                        ↘
+                      </span>
+                    )}
+                  </span>
+                  {wordObj.index < totalWords - 1 &&
+                    !wordObj.isLastInChunk &&
+                    ((spaceIntonations[wordObj.index] || 0) > 0 ? (
+                      <span data-space-span={true} className="inline-block align-middle mx-1">
+                        <SpaceMark
+                          state={spaceIntonations[wordObj.index] || 0}
+                          actualDarkMode={isDarkMode}
+                        />
+                      </span>
+                    ) : (
+                      ' '
+                    ))}
+                </React.Fragment>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+);
+
 export const TeleprompterModal: React.FC<TeleprompterModalProps> = ({
   isOpen,
   onExit,
@@ -80,8 +184,7 @@ export const TeleprompterModal: React.FC<TeleprompterModalProps> = ({
   formatTime,
   onPrompterBlur,
   isRecording,
-  recordingSeconds,
-  micVolumeLevel,
+  telemetryBridge,
   takes,
   activeTakeId,
   onSelectTake,
@@ -258,8 +361,7 @@ export const TeleprompterModal: React.FC<TeleprompterModalProps> = ({
         <PracticeRecorderBar
           compact
           isRecording={isRecording}
-          recordingSeconds={recordingSeconds}
-          micVolumeLevel={micVolumeLevel}
+          telemetryBridge={telemetryBridge}
           takes={takes}
           activeTakeId={activeTakeId}
           onSelectTake={onSelectTake}
@@ -284,69 +386,18 @@ export const TeleprompterModal: React.FC<TeleprompterModalProps> = ({
           ref={teleprompterRef}
           className="flex-grow overflow-y-auto p-6 md:p-14 pb-[70vh] bg-white dark:bg-[#0b0b0e] overflow-x-hidden min-h-0 transition-colors duration-300"
         >
-          <div
-            key={prompterVersion}
-            className={`${WIDTH_CLASS[columnWidth]} mx-auto font-serif text-gray-800 dark:text-gray-100 transition-colors duration-300 focus:outline-none`}
-            style={{ fontSize: `${fontRem}rem`, lineHeight: '1.7', overflowWrap: 'break-word' }}
-            contentEditable={true}
-            suppressContentEditableWarning={true}
-            onBlur={onPrompterBlur}
-          >
-            {chunksToRender.map((chunk, chunkIndex) => {
-              if (chunk.type === 'label') {
-                return (
-                  <div
-                    key={`label-${chunkIndex}`}
-                    className="font-sans font-black text-gray-400 dark:text-gray-600 mt-10 mb-4 block tracking-tight uppercase"
-                    style={{ fontSize: `${Math.max(1.2, fontRem * 0.72)}rem` }}
-                    data-ignore={true}
-                  >
-                    {chunk.text}
-                  </div>
-                );
-              }
-              if (chunk.type === 'empty_line') {
-                return <div key={`empty-${chunkIndex}`} className="h-10 block" />;
-              }
-              return (
-                <div key={`text-${chunkIndex}`} className="mb-2 block">
-                  {(chunk.words || []).map((wordObj, wordIndex) => (
-                    <React.Fragment key={`${chunkIndex}-${wordIndex}`}>
-                      <span
-                        className="relative inline-block align-baseline"
-                        style={getWordStyle(
-                          wordIntonations[wordObj.index] || 0,
-                          wordPacings[wordObj.index] || 0,
-                          isDarkMode
-                        )}
-                        data-word-index={wordObj.index}
-                      >
-                        <span className="relative z-10">{wordObj.text}</span>
-                        {wordIntonations[wordObj.index] === 2 && (
-                          <span className="text-[0.6em] ml-0.5 inline-block align-baseline relative z-10" data-ignore={true}>
-                            ↗
-                          </span>
-                        )}
-                        {wordIntonations[wordObj.index] === 3 && (
-                          <span className="text-[0.6em] ml-0.5 inline-block align-baseline relative z-10" data-ignore={true}>
-                            ↘
-                          </span>
-                        )}
-                      </span>
-                      {wordObj.index < totalWords - 1 && !wordObj.isLastInChunk &&
-                        ((spaceIntonations[wordObj.index] || 0) > 0 ? (
-                          <span data-space-span={true} className="inline-block align-middle mx-1">
-                            <SpaceMark state={spaceIntonations[wordObj.index] || 0} actualDarkMode={isDarkMode} />
-                          </span>
-                        ) : (
-                          ' '
-                        ))}
-                    </React.Fragment>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
+          <TeleprompterScriptBody
+            prompterVersion={prompterVersion}
+            columnWidth={columnWidth}
+            fontRem={fontRem}
+            chunksToRender={chunksToRender}
+            totalWords={totalWords}
+            wordIntonations={wordIntonations}
+            wordPacings={wordPacings}
+            spaceIntonations={spaceIntonations}
+            isDarkMode={isDarkMode}
+            onPrompterBlur={onPrompterBlur}
+          />
         </div>
       </div>
     </div>

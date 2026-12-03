@@ -11,6 +11,7 @@ import type {
   ParsedChunk,
   PipSize,
   PracticeTake,
+  PracticeTelemetryBridge,
   ProviderHealth,
   ProviderPreferences,
   SavedScriptProject,
@@ -28,7 +29,9 @@ import {
   doParse,
   extractVideoInfo,
   formatSeconds,
+  groupTimedCaptionItems,
   parseManualTranscript,
+  rechunkActiveScriptPreservingMarks,
 } from './utils/prosodyEngine';
 import {
   createBlankProject,
@@ -369,8 +372,6 @@ export default function App() {
 
   // ── PRACTICE RECORDING & MULTI-TAKE STATE ───────────────────────────────
   const [isRecording, setIsRecording] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [practiceMicLevel, setPracticeMicLevel] = useState(0);
   const [takes, setTakes] = useState<PracticeTake[]>([]);
   const [activeTakeId, setActiveTakeId] = useState<string | null>(null);
   const [analyzingTakeId, setAnalyzingTakeId] = useState<string | null>(null);
@@ -380,6 +381,31 @@ export default function App() {
   const practiceStreamRef = useRef<MediaStream | null>(null);
   const practiceAudioCtxRef = useRef<AudioContext | null>(null);
   const recordingStartRef = useRef<number>(0);
+  const practiceMeterRafRef = useRef<number>(0);
+  const lastPracticeLevelRef = useRef<number>(0);
+  const telemetrySubscribersRef = useRef<Set<(level: number, elapsedSec: number) => void>>(new Set());
+
+  const telemetryBridge = useMemo<PracticeTelemetryBridge>(
+    () => ({
+      subscribe: (cb) => {
+        telemetrySubscribersRef.current.add(cb);
+        const elapsed = recordingStartRef.current
+          ? Math.max(0, Math.round((Date.now() - recordingStartRef.current) / 1000))
+          : 0;
+        cb(lastPracticeLevelRef.current, elapsed);
+        return () => {
+          telemetrySubscribersRef.current.delete(cb);
+        };
+      },
+    }),
+    []
+  );
+
+  const emitPracticeTelemetry = useCallback((level: number, elapsedSec: number) => {
+    lastPracticeLevelRef.current = level;
+    telemetrySubscribersRef.current.forEach((cb) => cb(level, elapsedSec));
+  }, []);
+
   const takesRef = useRef<PracticeTake[]>([]);
   takesRef.current = takes;
 
@@ -392,10 +418,11 @@ export default function App() {
   useEffect(() => {
     if (!isRecording) return;
     const interval = setInterval(() => {
-      setRecordingSeconds(Math.max(0, Math.round((Date.now() - recordingStartRef.current) / 1000)));
+      const elapsed = Math.max(0, Math.round((Date.now() - recordingStartRef.current) / 1000));
+      emitPracticeTelemetry(lastPracticeLevelRef.current, elapsed);
     }, 500);
     return () => clearInterval(interval);
-  }, [isRecording]);
+  }, [isRecording, emitPracticeTelemetry]);
 
   // ── AI SCRIPT TOOLS & PROVIDER PREFS STATE ──────────────────────────────
   const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
@@ -1012,6 +1039,10 @@ export default function App() {
 
   // ── PRACTICE RECORDING & MULTI-TAKE DELIVERY CHECK ──────────────────────
   const stopPracticeStream = () => {
+    if (practiceMeterRafRef.current) {
+      cancelAnimationFrame(practiceMeterRafRef.current);
+      practiceMeterRafRef.current = 0;
+    }
     if (practiceStreamRef.current) {
       practiceStreamRef.current.getTracks().forEach((t) => t.stop());
       practiceStreamRef.current = null;
@@ -1024,7 +1055,7 @@ export default function App() {
       }
       practiceAudioCtxRef.current = null;
     }
-    setPracticeMicLevel(0);
+    emitPracticeTelemetry(0, 0);
   };
 
   const startActualRecording = async () => {
@@ -1045,15 +1076,21 @@ export default function App() {
         analyser.fftSize = 64;
         source.connect(analyser);
         const dataArray = new Uint8Array(analyser.frequencyBinCount);
-        const tickMeter = () => {
+        let lastMeterUpdate = 0;
+        const tickMeter = (now: number) => {
           if (!practiceStreamRef.current) return;
-          analyser.getByteFrequencyData(dataArray);
-          let sum = 0;
-          for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
-          setPracticeMicLevel(Math.min(100, Math.round((sum / dataArray.length / 128) * 100)));
-          requestAnimationFrame(tickMeter);
+          if (now - lastMeterUpdate >= 66) {
+            lastMeterUpdate = now;
+            analyser.getByteFrequencyData(dataArray);
+            let sum = 0;
+            for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
+            const level = Math.min(100, Math.round((sum / dataArray.length / 128) * 100));
+            const elapsed = Math.max(0, Math.round((Date.now() - recordingStartRef.current) / 1000));
+            emitPracticeTelemetry(level, elapsed);
+          }
+          practiceMeterRafRef.current = requestAnimationFrame(tickMeter);
         };
-        tickMeter();
+        practiceMeterRafRef.current = requestAnimationFrame(tickMeter);
       }
 
       const mimeType = MediaRecorder.isTypeSupported('audio/webm')
@@ -1065,7 +1102,7 @@ export default function App() {
       practiceRecorderRef.current = mediaRecorder;
       practiceChunksRef.current = [];
       recordingStartRef.current = Date.now();
-      setRecordingSeconds(0);
+      emitPracticeTelemetry(0, 0);
 
       mediaRecorder.ondataavailable = (event) => {
         if (event.data.size > 0) practiceChunksRef.current.push(event.data);
@@ -1094,7 +1131,7 @@ export default function App() {
         });
       };
 
-      mediaRecorder.start(250);
+      mediaRecorder.start(1000);
       setIsRecording(true);
       if (isTeleprompterMode && !isPlaying) setIsPlaying(true);
     } catch (err) {
@@ -1459,9 +1496,15 @@ export default function App() {
           if (segment.words) segment.words.forEach((w: any) => currentSegmentWords.push(w));
 
           const isSentenceEnd = /[.?!]["']?\s*$/.test(currentText);
+          const isClauseEnd = /[,;:—]\s*$/.test(currentText);
           const isLastSegment = segmentIndex === data.transcript.length - 1;
 
-          if ((currentText.length > 250 && isSentenceEnd) || currentText.length > 800 || isLastSegment) {
+          if (
+            (currentText.length >= 110 && isSentenceEnd) ||
+            (currentText.length >= 155 && isClauseEnd) ||
+            currentText.length >= 220 ||
+            isLastSegment
+          ) {
             const mappedWords = currentSegmentWords.map((w: any, idx: number) => {
               const obj = {
                 text: w.text,
@@ -1555,38 +1598,11 @@ export default function App() {
           }
         }
       } else {
-        let currentText = '';
-        let startTime = 0;
-        if (data.isPreformatted) {
-          for (let i = 0; i < data.transcript.length; i++) {
-            groupedTranscript.push({
-              time: Math.round(data.transcript[i].offset / 1000),
-              text: data.transcript[i].text
-                .replace(/&amp;/g, '&')
-                .replace(/&#39;/g, "'")
-                .replace(/&quot;/g, '"'),
-            });
-          }
-        } else {
-          for (let i = 0; i < data.transcript.length; i++) {
-            const item = data.transcript[i];
-            if (currentText === '') startTime = item.offset / 1000;
-            const cleanedText = item.text.replace(/\s+/g, ' ');
-            currentText += (currentText ? ' ' : '') + cleanedText;
-            const isSentenceEnd = /[.?!]["']?\s*$/.test(currentText);
-            if ((currentText.length > 250 && isSentenceEnd) || currentText.length > 800 || i === data.transcript.length - 1) {
-              groupedTranscript.push({
-                time: Math.round(startTime),
-                text: currentText
-                  .replace(/&amp;/g, '&')
-                  .replace(/&#39;/g, "'")
-                  .replace(/&quot;/g, '"')
-                  .trim(),
-              });
-              currentText = '';
-            }
-          }
-        }
+        const nextSegments = groupTimedCaptionItems(
+          Array.isArray(data.transcript) ? data.transcript : [],
+          Boolean(data.isPreformatted)
+        );
+        groupedTranscript.push(...nextSegments);
 
         const customTalk: ActiveVideoData = {
           id: 'custom-' + parsedVideoId,
@@ -1883,6 +1899,24 @@ export default function App() {
       });
       return next;
     });
+  };
+
+  const handleSplitIntoShortChunks = () => {
+    if (!inputText.trim()) return;
+    if (stage === 'studio') {
+      pushUndoSnapshot();
+    } else {
+      setPreviousInputText(inputText);
+    }
+    const { nextText, nextTalk, nextChunks, nextCount, nextSpaceIntonations } =
+      rechunkActiveScriptPreservingMarks(inputText, activeTedTalk, spaceIntonations);
+    setInputText(nextText);
+    if (nextTalk) setActiveTedTalk(nextTalk);
+    setParsedChunks(nextChunks);
+    setPrompterChunks(null);
+    setTotalWords(nextCount);
+    setSpaceIntonations(nextSpaceIntonations);
+    setLoopSegmentIndex(null);
   };
 
   const handleClearActiveModeMarks = () => {
@@ -2407,6 +2441,7 @@ export default function App() {
             providerPrefs={providerPrefs}
             onChangeProviderPref={handleChangeProviderPref}
             polishModelUsed={polishModelUsed}
+            onSplitIntoShortChunks={handleSplitIntoShortChunks}
           />
         </main>
       )}
@@ -2434,6 +2469,7 @@ export default function App() {
             onToggleControls={() => setIsControlsVisible((v) => !v)}
             canvasFontScale={canvasFontScale}
             onChangeCanvasFontScale={setCanvasFontScale}
+            onSplitIntoShortChunks={handleSplitIntoShortChunks}
             isDarkMode={isDarkMode}
           />
 
@@ -2441,8 +2477,7 @@ export default function App() {
             {/* Multi-Take Recorder & Delivery Check */}
             <PracticeRecorderBar
               isRecording={isRecording}
-              recordingSeconds={recordingSeconds}
-              micVolumeLevel={practiceMicLevel}
+              telemetryBridge={telemetryBridge}
               takes={takes}
               activeTakeId={activeTakeId}
               onSelectTake={setActiveTakeId}
@@ -2620,8 +2655,7 @@ export default function App() {
         formatTime={formatTime}
         onPrompterBlur={handlePrompterBlur}
         isRecording={isRecording}
-        recordingSeconds={recordingSeconds}
-        micVolumeLevel={practiceMicLevel}
+        telemetryBridge={telemetryBridge}
         takes={takes}
         activeTakeId={activeTakeId}
         onSelectTake={setActiveTakeId}
