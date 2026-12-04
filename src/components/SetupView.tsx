@@ -1,15 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowRight,
+  AudioLines,
   Briefcase,
   Check,
   Coffee,
   FileText,
-  Link2,
   Mic,
   RefreshCw,
   Scissors,
-  Sparkles,
   Trash2,
   Undo2,
   Video,
@@ -21,6 +20,11 @@ import type {
   AiTextProvider,
   AnalysisMode,
   CorrectionItem,
+  GeneratedScriptBrief,
+  PracticeScriptFocus,
+  PracticeScriptLength,
+  PracticeScriptMode,
+  PracticeScriptRequestOptions,
   ProviderHealth,
   ProviderPreferences,
   SttProvider,
@@ -28,6 +32,56 @@ import type {
 } from '../types/prosody';
 import { computeScriptMetrics, ENABLE_DEEP_AI } from '../utils/prosodyEngine';
 import { ProviderSelector } from './ProviderSelector';
+
+const FOCUS_OPTIONS: Array<{
+  id: PracticeScriptFocus;
+  label: string;
+  subtitle: string;
+}> = [
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    subtitle: 'Natural phrasing, emphasis & vocal melody',
+  },
+  {
+    id: 'connected',
+    label: 'Linking',
+    subtitle: 'Natural C→V, /w/ & /j/ connected speech',
+  },
+  {
+    id: 'intonation',
+    label: 'Intonation',
+    subtitle: 'Rising lists, questions & pitch contrast',
+  },
+  {
+    id: 'stress',
+    label: 'Stress',
+    subtitle: 'Contrastive emphasis & persuasive pauses',
+  },
+];
+
+const LENGTH_OPTIONS: Array<{
+  id: PracticeScriptLength;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'short', label: 'Short', hint: '~75w · 35s' },
+  { id: 'medium', label: 'Medium', hint: '~140w · 1m' },
+  { id: 'long', label: 'Long', hint: '~230w · 1.5m' },
+];
+
+const FOCUS_FULL_LABELS: Record<PracticeScriptFocus, string> = {
+  balanced: 'Balanced Prosody',
+  connected: 'Connected Speech',
+  intonation: 'Intonation & Pitch',
+  stress: 'Stress & Pacing',
+};
+
+const LENGTH_FULL_LABELS: Record<PracticeScriptLength, string> = {
+  short: 'Short',
+  medium: 'Medium',
+  long: 'Long',
+};
 
 interface SetupViewProps {
   inputText: string;
@@ -57,10 +111,10 @@ interface SetupViewProps {
   onCheckScript: () => void;
   isFormattingScript: boolean;
   onFormatScript: () => void;
-  isGeneratingScript: boolean;
-  onGenerateConnectedSpeech: (mode: 'casual' | 'business') => void;
-  generatedScenarioToast: { scenario: string; isProfessional: boolean } | null;
-  onDismissScenarioToast: () => void;
+  generatingScriptMode: PracticeScriptMode | null;
+  onGeneratePracticeScript: (options: PracticeScriptRequestOptions) => void;
+  generatedScriptBrief: GeneratedScriptBrief | null;
+  onDismissScriptBrief: () => void;
   pendingCorrections: CorrectionItem[];
   showCorrectionsBanner: boolean;
   onCloseCorrectionsBanner: () => void;
@@ -108,10 +162,10 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onCheckScript,
   isFormattingScript,
   onFormatScript,
-  isGeneratingScript,
-  onGenerateConnectedSpeech,
-  generatedScenarioToast,
-  onDismissScenarioToast,
+  generatingScriptMode,
+  onGeneratePracticeScript,
+  generatedScriptBrief,
+  onDismissScriptBrief,
   pendingCorrections,
   showCorrectionsBanner,
   onCloseCorrectionsBanner,
@@ -127,13 +181,32 @@ export const SetupView: React.FC<SetupViewProps> = ({
   polishModelUsed,
   onSplitIntoShortChunks,
 }) => {
+  const [scriptFocus, setScriptFocus] = useState<PracticeScriptFocus>('balanced');
+  const [scriptLength, setScriptLength] = useState<PracticeScriptLength>('medium');
+  const [customTopic, setCustomTopic] = useState('');
+  const [lastMode, setLastMode] = useState<PracticeScriptMode>('business');
+
+  const isGeneratingScript = generatingScriptMode !== null;
+  const activeFocusOption = FOCUS_OPTIONS.find((opt) => opt.id === scriptFocus) || FOCUS_OPTIONS[0];
+  const activeLengthOption = LENGTH_OPTIONS.find((opt) => opt.id === scriptLength) || LENGTH_OPTIONS[1];
+
+  const triggerGenerate = (mode: PracticeScriptMode) => {
+    setLastMode(mode);
+    onGeneratePracticeScript({
+      mode,
+      focus: scriptFocus,
+      length: scriptLength,
+      topic: customTopic.trim() || undefined,
+    });
+  };
+
   const metrics = computeScriptMetrics(inputText);
 
   const videoProviderHint: Record<VideoImportProvider, string> = {
     auto: 'Fast captions → Apify → yt-dlp fallback (TED uses Apify)',
     apify: 'Apify cloud actors for YouTube & TED Talks',
     groq: 'Groq Whisper audio sync + phonetic alignment',
-    gemini: 'Gemini 3.x Flash-Lite / 3.8 YouTube multimodal transcription',
+    gemini: 'Gemini 4 Hydrogen multimodal YouTube transcription',
   };
 
   return (
@@ -248,19 +321,19 @@ export const SetupView: React.FC<SetupViewProps> = ({
           </div>
         </div>
 
-        {/* Card 2: Connected Speech Scenario Generator */}
+        {/* Card 2: Practice Script Generator */}
         <div className="lg:col-span-4 xl:col-span-1 bg-white dark:bg-[#141418] border border-gray-200 dark:border-white/10 rounded-2xl p-4 xl:p-5 shadow-sm flex flex-col justify-between gap-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
-                <Link2 className="w-4 h-4" />
+              <div className="w-7 h-7 rounded-lg bg-amber-500/12 text-amber-700 dark:text-[#ffb800] flex items-center justify-center shrink-0">
+                <AudioLines className="w-4 h-4" />
               </div>
               <div>
                 <h2 className="text-xs font-bold uppercase tracking-wider text-gray-900 dark:text-gray-100">
                   Generate Practice Script
                 </h2>
                 <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                  Rich in CV, /w/, and /j/ drills
+                  {activeFocusOption.subtitle}
                 </p>
               </div>
             </div>
@@ -274,29 +347,141 @@ export const SetupView: React.FC<SetupViewProps> = ({
             />
           </div>
 
+          {/* Compact Prosody Focus Selector */}
+          <div className="space-y-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-gray-400">
+                <span className="font-semibold text-gray-700 dark:text-gray-300">Prosody Focus</span>
+              </div>
+              <div
+                role="tablist"
+                aria-label="Prosody focus"
+                className="grid grid-cols-4 gap-1 bg-gray-100 dark:bg-[#0b0b0e] p-1 rounded-xl border border-gray-200 dark:border-white/10"
+              >
+                {FOCUS_OPTIONS.map((opt) => {
+                  const active = scriptFocus === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      disabled={isGeneratingScript}
+                      onClick={() => setScriptFocus(opt.id)}
+                      className={`px-1.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                        active
+                          ? 'bg-white dark:bg-[#27272a] text-gray-900 dark:text-white shadow-xs'
+                          : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Length Picker */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[11px] font-semibold text-gray-700 dark:text-gray-300 shrink-0">
+                  Length
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-gray-500 dark:text-gray-400 truncate">
+                  {activeLengthOption.hint}
+                </span>
+              </div>
+              <div
+                role="tablist"
+                aria-label="Script length"
+                className="flex items-center gap-0.5 bg-gray-100 dark:bg-[#0b0b0e] p-0.5 rounded-lg border border-gray-200 dark:border-white/10 shrink-0"
+              >
+                {LENGTH_OPTIONS.map((opt) => {
+                  const active = scriptLength === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      disabled={isGeneratingScript}
+                      onClick={() => setScriptLength(opt.id)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                        active
+                          ? 'bg-white dark:bg-[#27272a] text-gray-900 dark:text-white shadow-xs'
+                          : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Optional Topic Input */}
+            <div className="relative">
+              <input
+                type="text"
+                value={customTopic}
+                maxLength={140}
+                onChange={(e) => setCustomTopic(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isGeneratingScript && !isDictating && !isTranscribingAudio) {
+                    e.preventDefault();
+                    triggerGenerate(lastMode);
+                  }
+                }}
+                disabled={isGeneratingScript}
+                placeholder="Optional topic (e.g., Q3 delay, Lisbon trip)..."
+                aria-label="Optional custom topic"
+                className="w-full text-xs text-gray-900 dark:text-gray-100 bg-gray-50 dark:bg-[#0b0b0e] pl-3 pr-7 py-2 rounded-xl border border-gray-200 dark:border-white/10 outline-none focus:ring-2 focus:ring-amber-500/40 placeholder-gray-400 dark:placeholder-gray-500 disabled:opacity-50"
+              />
+              {customTopic && !isGeneratingScript && (
+                <button
+                  type="button"
+                  onClick={() => setCustomTopic('')}
+                  title="Clear topic"
+                  aria-label="Clear custom topic"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => onGenerateConnectedSpeech('casual')}
+              onClick={() => triggerGenerate('casual')}
               disabled={isGeneratingScript || isDictating || isTranscribingAudio}
-              className="px-3 py-2.5 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer active:scale-[0.98]"
+              className="px-3 py-2.5 rounded-xl text-xs font-bold bg-gray-900 hover:bg-gray-800 dark:bg-white dark:hover:bg-gray-200 text-white dark:text-gray-950 disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-xs transition-all whitespace-nowrap cursor-pointer active:scale-[0.98]"
             >
-              <Coffee className="w-3.5 h-3.5" />
-              {isGeneratingScript ? 'Generating...' : 'Casual Drill'}
+              {generatingScriptMode === 'casual' ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <Coffee className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{generatingScriptMode === 'casual' ? 'Generating...' : 'Casual'}</span>
             </button>
             <button
               type="button"
-              onClick={() => onGenerateConnectedSpeech('business')}
+              onClick={() => triggerGenerate('business')}
               disabled={isGeneratingScript || isDictating || isTranscribingAudio}
-              className="px-3 py-2.5 rounded-xl text-xs font-bold bg-purple-50 hover:bg-purple-100 dark:bg-purple-500/15 dark:hover:bg-purple-500/25 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-500/30 disabled:opacity-50 flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.98]"
+              className="px-3 py-2.5 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-white/15 disabled:opacity-50 flex items-center justify-center gap-1.5 transition-all whitespace-nowrap cursor-pointer active:scale-[0.98]"
             >
-              <Briefcase className="w-3.5 h-3.5" />
-              {isGeneratingScript ? 'Generating...' : 'Business Drill'}
+              {generatingScriptMode === 'business' ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <Briefcase className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{generatingScriptMode === 'business' ? 'Generating...' : 'Business'}</span>
             </button>
           </div>
 
           <p className="text-[11px] text-gray-500 dark:text-gray-400">
-            Opens straight into Connected Speech mode with fresh client scenarios.
+            Loads into the editor so you can review or tweak before opening Studio.
           </p>
         </div>
 
@@ -450,24 +635,61 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
         {/* Contextual Banners inside Editor */}
         <div className="px-4 sm:px-6 pt-4 space-y-3">
-          {generatedScenarioToast && (
-            <div className="p-3 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/60 rounded-xl flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-purple-900 dark:text-purple-200 font-medium">
-                <Sparkles className="w-4 h-4 text-purple-500 shrink-0" />
-                <span>
-                  <strong>
-                    Connected Speech Scenario ({generatedScenarioToast.isProfessional ? 'Professional' : 'Casual'}):
-                  </strong>{' '}
-                  &ldquo;{generatedScenarioToast.scenario}&rdquo;
-                </span>
+          {generatedScriptBrief && (
+            <div className="px-4 py-3 bg-gray-50/90 dark:bg-[#1a1a20] border border-gray-200 dark:border-white/10 rounded-xl flex flex-col sm:flex-row sm:items-start justify-between gap-3 text-xs">
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                  <span className="font-semibold text-gray-900 dark:text-gray-100">
+                    {generatedScriptBrief.mode === 'business' ? 'Business' : 'Casual'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>{FOCUS_FULL_LABELS[generatedScriptBrief.focus]}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{LENGTH_FULL_LABELS[generatedScriptBrief.length]}</span>
+                  {generatedScriptBrief.modelUsed && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono text-[10px]">{generatedScriptBrief.modelUsed}</span>
+                    </>
+                  )}
+                </div>
+                <p className="text-gray-900 dark:text-gray-100 font-medium leading-snug">
+                  {generatedScriptBrief.scenario}
+                </p>
+                {generatedScriptBrief.coachingTip && (
+                  <p className="text-gray-600 dark:text-gray-400 leading-snug">
+                    <span className="font-semibold text-gray-700 dark:text-gray-300">Delivery cue:</span>{' '}
+                    {generatedScriptBrief.coachingTip}
+                  </p>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={onDismissScenarioToast}
-                className="text-purple-400 hover:text-purple-700 dark:hover:text-purple-200 p-1 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={isGeneratingScript || isDictating || isTranscribingAudio}
+                  onClick={() =>
+                    onGeneratePracticeScript({
+                      mode: generatedScriptBrief.mode,
+                      focus: generatedScriptBrief.focus,
+                      length: generatedScriptBrief.length,
+                      topic: generatedScriptBrief.topic,
+                    })
+                  }
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white dark:bg-[#27272a] hover:bg-gray-100 dark:hover:bg-white/15 text-gray-800 dark:text-gray-100 border border-gray-200 dark:border-white/10 disabled:opacity-50 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isGeneratingScript ? 'animate-spin' : ''}`} />
+                  <span>{isGeneratingScript ? 'Regenerating...' : 'Regenerate'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onDismissScriptBrief}
+                  title="Dismiss brief"
+                  aria-label="Dismiss generated script brief"
+                  className="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 p-1.5 rounded-lg hover:bg-gray-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           )}
 

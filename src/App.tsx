@@ -4,12 +4,15 @@ import type {
   ActiveVideoData,
   AnalysisMode,
   CorrectionItem,
+  GeneratedScriptBrief,
   ManualTranscriptConfig,
   MarkupSnapshot,
   ModalConfig,
   PaintBrush,
   ParsedChunk,
   PipSize,
+  PracticeScriptMode,
+  PracticeScriptRequestOptions,
   PracticeTake,
   PracticeTelemetryBridge,
   ProviderHealth,
@@ -39,8 +42,10 @@ import {
   inferSourceType,
   loadInitialLibrary,
   loadProviderPreferences,
+  loadRecentScenarios,
   loadThemePreference,
   normalizeLegacyPayload,
+  recordRecentScenario,
   saveLibraryAndSyncLegacy,
   saveProviderPreferences,
   saveThemePreference,
@@ -90,6 +95,7 @@ export default function App() {
 
   const [inputText, setInputText] = useState<string>(initialActive.text || '');
   const [previousInputText, setPreviousInputText] = useState<string | null>(null);
+  const [previousSetupSnapshot, setPreviousSetupSnapshot] = useState<MarkupSnapshot | null>(null);
   const [parsedChunks, setParsedChunks] = useState<ParsedChunk[]>(initialParsed.chunks);
   const [prompterChunks, setPrompterChunks] = useState<ParsedChunk[] | null>(null);
   const [prompterVersion, setPrompterVersion] = useState(0);
@@ -120,6 +126,7 @@ export default function App() {
   const [activeTedTalk, setActiveTedTalk] = useState<ActiveVideoData | null>(initialActive.activeTedTalk || null);
   const [chunkStart, setChunkStart] = useState<number | null>(initialActive.chunkStart ?? null);
   const [totalVideoDuration, setTotalVideoDuration] = useState<number>(initialActive.totalVideoDuration || 0);
+  const [loopSegmentIndex, setLoopSegmentIndex] = useState<number | null>(null);
 
   // ── STUDIO TOOL & UI STATE ──────────────────────────────────────────────
   const [activeTool, setActiveTool] = useState<ActiveTool>('intonation');
@@ -160,46 +167,106 @@ export default function App() {
   );
 
   const handleUndo = useCallback(() => {
-    setUndoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      setRedoStack((r) => [
-        ...r.slice(-(MAX_HISTORY - 1)),
-        {
-          wordIntonations: [...wordIntonations],
-          wordPacings: [...wordPacings],
-          spaceIntonations: [...spaceIntonations],
-          spacePacings: [...spacePacings],
-        },
-      ]);
-      setWordIntonations(last.wordIntonations);
-      setWordPacings(last.wordPacings);
-      setSpaceIntonations(last.spaceIntonations);
-      setSpacePacings(last.spacePacings);
-      return prev.slice(0, -1);
-    });
-  }, [wordIntonations, wordPacings, spaceIntonations, spacePacings]);
+    if (undoStack.length === 0) return;
+    const last = undoStack[undoStack.length - 1];
+    const isStructural = last.inputText !== undefined;
+    const currentSnapshot: MarkupSnapshot = {
+      wordIntonations: [...wordIntonations],
+      wordPacings: [...wordPacings],
+      spaceIntonations: [...spaceIntonations],
+      spacePacings: [...spacePacings],
+      ...(isStructural
+        ? {
+            inputText,
+            parsedChunks,
+            totalWords,
+            activeTedTalk,
+          }
+        : {}),
+    };
+
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((r) => [...r.slice(-(MAX_HISTORY - 1)), currentSnapshot]);
+    setWordIntonations(last.wordIntonations);
+    setWordPacings(last.wordPacings);
+    setSpaceIntonations(last.spaceIntonations);
+    setSpacePacings(last.spacePacings);
+
+    if (isStructural && last.inputText !== undefined) {
+      const fallbackParsed = last.parsedChunks
+        ? { chunks: last.parsedChunks, count: last.totalWords ?? totalWords }
+        : doParse(last.inputText);
+      setInputText(last.inputText);
+      setParsedChunks(fallbackParsed.chunks);
+      setTotalWords(fallbackParsed.count);
+      setPrompterChunks(null);
+      setLoopSegmentIndex(null);
+      if ('activeTedTalk' in last) {
+        setActiveTedTalk(last.activeTedTalk ?? null);
+      }
+    }
+  }, [
+    undoStack,
+    wordIntonations,
+    wordPacings,
+    spaceIntonations,
+    spacePacings,
+    inputText,
+    parsedChunks,
+    totalWords,
+    activeTedTalk,
+  ]);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev[prev.length - 1];
-      setUndoStack((u) => [
-        ...u.slice(-(MAX_HISTORY - 1)),
-        {
-          wordIntonations: [...wordIntonations],
-          wordPacings: [...wordPacings],
-          spaceIntonations: [...spaceIntonations],
-          spacePacings: [...spacePacings],
-        },
-      ]);
-      setWordIntonations(next.wordIntonations);
-      setWordPacings(next.wordPacings);
-      setSpaceIntonations(next.spaceIntonations);
-      setSpacePacings(next.spacePacings);
-      return prev.slice(0, -1);
-    });
-  }, [wordIntonations, wordPacings, spaceIntonations, spacePacings]);
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    const isStructural = next.inputText !== undefined;
+    const currentSnapshot: MarkupSnapshot = {
+      wordIntonations: [...wordIntonations],
+      wordPacings: [...wordPacings],
+      spaceIntonations: [...spaceIntonations],
+      spacePacings: [...spacePacings],
+      ...(isStructural
+        ? {
+            inputText,
+            parsedChunks,
+            totalWords,
+            activeTedTalk,
+          }
+        : {}),
+    };
+
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), currentSnapshot]);
+    setWordIntonations(next.wordIntonations);
+    setWordPacings(next.wordPacings);
+    setSpaceIntonations(next.spaceIntonations);
+    setSpacePacings(next.spacePacings);
+
+    if (isStructural && next.inputText !== undefined) {
+      const fallbackParsed = next.parsedChunks
+        ? { chunks: next.parsedChunks, count: next.totalWords ?? totalWords }
+        : doParse(next.inputText);
+      setInputText(next.inputText);
+      setParsedChunks(fallbackParsed.chunks);
+      setTotalWords(fallbackParsed.count);
+      setPrompterChunks(null);
+      setLoopSegmentIndex(null);
+      if ('activeTedTalk' in next) {
+        setActiveTedTalk(next.activeTedTalk ?? null);
+      }
+    }
+  }, [
+    redoStack,
+    wordIntonations,
+    wordPacings,
+    spaceIntonations,
+    spacePacings,
+    inputText,
+    parsedChunks,
+    totalWords,
+    activeTedTalk,
+  ]);
 
   // Reset paint brush to cycle when switching mode so brushes never go stale
   const handleChangeTool = (tool: ActiveTool) => {
@@ -221,7 +288,6 @@ export default function App() {
   const [dockMode, setDockMode] = useState<VideoDockMode>('docked');
   const [pipSize, setPipSize] = useState<PipSize>('md');
   const [playbackRate, setPlaybackRate] = useState<number>(1);
-  const [loopSegmentIndex, setLoopSegmentIndex] = useState<number | null>(null);
 
   // ── TELEPROMPTER STATE ──────────────────────────────────────────────────
   const isTeleprompterMode = stage === 'prompter';
@@ -461,11 +527,8 @@ export default function App() {
   const [isFormattingScript, setIsFormattingScript] = useState(false);
   const [pendingCorrections, setPendingCorrections] = useState<CorrectionItem[]>([]);
   const [showCorrectionsBanner, setShowCorrectionsBanner] = useState(false);
-  const [isGeneratingScript, setIsGeneratingScript] = useState(false);
-  const [generatedScenarioToast, setGeneratedScenarioToast] = useState<{
-    scenario: string;
-    isProfessional: boolean;
-  } | null>(null);
+  const [generatingScriptMode, setGeneratingScriptMode] = useState<PracticeScriptMode | null>(null);
+  const [generatedScriptBrief, setGeneratedScriptBrief] = useState<GeneratedScriptBrief | null>(null);
 
   // ── AUTO-SAVE TO LIBRARY & LEGACY STORAGE ───────────────────────────────
   const skipSaveRef = useRef(true);
@@ -572,6 +635,7 @@ export default function App() {
     setActiveProjectId(proj.id);
     setInputText(proj.text || '');
     setPreviousInputText(null);
+    setPreviousSetupSnapshot(null);
     setCustomVideoId(proj.customVideoId || '');
     setActiveTedTalk(proj.activeTedTalk || null);
     setChunkStart(proj.chunkStart ?? null);
@@ -581,7 +645,7 @@ export default function App() {
     setRedoStack([]);
     setPendingCorrections([]);
     setShowCorrectionsBanner(false);
-    setGeneratedScenarioToast(null);
+    setGeneratedScriptBrief(null);
     setPrompterChunks(null);
 
     let chunksToUse: ParsedChunk[] = [];
@@ -1329,29 +1393,45 @@ export default function App() {
     setPendingCorrections([]);
   };
 
-  const handleGenerateConnectedSpeechScript = async (mode: 'casual' | 'business') => {
-    setIsGeneratingScript(true);
-    setGeneratedScenarioToast(null);
+  const handleGeneratePracticeScript = async (options: PracticeScriptRequestOptions) => {
+    setGeneratingScriptMode(options.mode);
     try {
+      const recentScenarios = loadRecentScenarios();
       const res = await fetch('/api/generate-connected-speech', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, provider: providerPrefs.drill }),
+        body: JSON.stringify({
+          mode: options.mode,
+          focus: options.focus,
+          length: options.length,
+          topic: options.topic,
+          recentScenarios,
+          provider: providerPrefs.drill,
+        }),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'Failed to generate connected speech text');
+        throw new Error(errData.error || 'Failed to generate practice script.');
       }
       const data = await res.json();
       if (data.text) {
         const parsed = doParse(data.text);
-        const scenarioTitle = data.scenario
-          ? `${data.isProfessional ? 'Business' : 'Casual'}: ${data.scenario.slice(0, 40)}`
-          : deriveProjectTitle(data.text);
+        const resolvedTitle =
+          typeof data.title === 'string' && data.title.trim()
+            ? data.title.trim()
+            : data.scenario
+              ? `${data.isProfessional ? 'Business' : 'Casual'}: ${String(data.scenario).slice(0, 40)}`
+              : deriveProjectTitle(data.text);
+
+        if (typeof data.scenario === 'string' && data.scenario.trim()) {
+          recordRecentScenario(data.scenario.trim());
+        } else if (resolvedTitle) {
+          recordRecentScenario(resolvedTitle);
+        }
 
         spawnAndActivateProject(
           {
-            title: scenarioTitle,
+            title: resolvedTitle,
             sourceType: 'drill',
             text: data.text,
             wordIntonations: new Array(parsed.count).fill(0),
@@ -1361,31 +1441,46 @@ export default function App() {
             customVideoId: '',
             activeTedTalk: null,
           },
-          'studio'
+          'setup'
         );
-        setActiveTool('connected');
+
+        // Pre-select the matching Studio tool so clicking "Open in Prosody Studio" lands on the right mode
+        const nextTool: ActiveTool =
+          options.focus === 'connected'
+            ? 'connected'
+            : options.focus === 'stress'
+              ? 'persuasion'
+              : 'intonation';
+        setActiveTool(nextTool);
         setPaintBrush({ kind: 'cycle' });
 
-        if (data.scenario) {
-          setGeneratedScenarioToast({
-            scenario: data.scenario,
-            isProfessional: !!data.isProfessional,
-          });
-          setTimeout(() => setGeneratedScenarioToast(null), 8000);
-        }
+        setGeneratedScriptBrief({
+          title: resolvedTitle,
+          scenario:
+            typeof data.scenario === 'string' && data.scenario.trim()
+              ? data.scenario.trim()
+              : options.topic || resolvedTitle,
+          coachingTip:
+            typeof data.coachingTip === 'string' ? data.coachingTip.trim() : '',
+          mode: options.mode,
+          focus: options.focus,
+          length: options.length,
+          topic: options.topic,
+          modelUsed: typeof data.modelUsed === 'string' ? data.modelUsed : undefined,
+        });
       }
     } catch (err: any) {
       setModalConfig({
         isOpen: true,
         title: 'Script Generator Error',
-        message: err.message || 'Could not generate connected speech scenario.',
+        message: err.message || 'Could not generate practice script.',
         isAlert: true,
         confirmText: 'Okay',
         confirmStyle: 'primary',
         onConfirm: closeModal,
       });
     } finally {
-      setIsGeneratingScript(false);
+      setGeneratingScriptMode(null);
     }
   };
 
@@ -1903,13 +1998,28 @@ export default function App() {
 
   const handleSplitIntoShortChunks = () => {
     if (!inputText.trim()) return;
-    if (stage === 'studio') {
-      pushUndoSnapshot();
-    } else {
-      setPreviousInputText(inputText);
-    }
     const { nextText, nextTalk, nextChunks, nextCount, nextSpaceIntonations } =
       rechunkActiveScriptPreservingMarks(inputText, activeTedTalk, spaceIntonations);
+    if (nextText === inputText) return;
+
+    const structuralSnapshot: MarkupSnapshot = {
+      wordIntonations: [...wordIntonations],
+      wordPacings: [...wordPacings],
+      spaceIntonations: [...spaceIntonations],
+      spacePacings: [...spacePacings],
+      inputText,
+      parsedChunks,
+      totalWords,
+      activeTedTalk,
+    };
+
+    if (stage === 'studio') {
+      pushUndoSnapshot(structuralSnapshot);
+    } else {
+      setPreviousInputText(inputText);
+      setPreviousSetupSnapshot(structuralSnapshot);
+    }
+
     setInputText(nextText);
     if (nextTalk) setActiveTedTalk(nextTalk);
     setParsedChunks(nextChunks);
@@ -1963,6 +2073,7 @@ export default function App() {
       onConfirm: () => {
         setInputText('');
         setPreviousInputText(null);
+        setPreviousSetupSnapshot(null);
         setParsedChunks([]);
         setPrompterChunks(null);
         setTotalWords(0);
@@ -1977,6 +2088,7 @@ export default function App() {
         setLoopSegmentIndex(null);
         setUndoStack([]);
         setRedoStack([]);
+        setGeneratedScriptBrief(null);
         setStage('setup');
         closeModal();
       },
@@ -2418,7 +2530,22 @@ export default function App() {
             onUndoInputAiEdit={() => {
               if (previousInputText !== null) {
                 setInputText(previousInputText);
+                if (previousSetupSnapshot) {
+                  if (previousSetupSnapshot.parsedChunks) {
+                    setParsedChunks(previousSetupSnapshot.parsedChunks);
+                  }
+                  if (typeof previousSetupSnapshot.totalWords === 'number') {
+                    setTotalWords(previousSetupSnapshot.totalWords);
+                  }
+                  setSpaceIntonations(previousSetupSnapshot.spaceIntonations);
+                  if ('activeTedTalk' in previousSetupSnapshot) {
+                    setActiveTedTalk(previousSetupSnapshot.activeTedTalk ?? null);
+                  }
+                  setPrompterChunks(null);
+                  setLoopSegmentIndex(null);
+                }
                 setPreviousInputText(null);
+                setPreviousSetupSnapshot(null);
               }
             }}
             customVideoId={customVideoId}
@@ -2454,10 +2581,10 @@ export default function App() {
             onCheckScript={handleCheckScript}
             isFormattingScript={isFormattingScript}
             onFormatScript={handleFormatScript}
-            isGeneratingScript={isGeneratingScript}
-            onGenerateConnectedSpeech={handleGenerateConnectedSpeechScript}
-            generatedScenarioToast={generatedScenarioToast}
-            onDismissScenarioToast={() => setGeneratedScenarioToast(null)}
+            generatingScriptMode={generatingScriptMode}
+            onGeneratePracticeScript={handleGeneratePracticeScript}
+            generatedScriptBrief={generatedScriptBrief}
+            onDismissScriptBrief={() => setGeneratedScriptBrief(null)}
             pendingCorrections={pendingCorrections}
             showCorrectionsBanner={showCorrectionsBanner}
             onCloseCorrectionsBanner={() => setShowCorrectionsBanner(false)}

@@ -10,6 +10,7 @@ export const LIBRARY_STORAGE_KEY = 'prosodyStudio.library.v2';
 export const ACTIVE_ID_STORAGE_KEY = 'prosodyStudio.activeId.v2';
 export const THEME_STORAGE_KEY = 'prosodyStudio.theme.v1';
 export const PROVIDERS_STORAGE_KEY = 'prosodyStudio.providers.v1';
+export const RECENT_SCENARIOS_STORAGE_KEY = 'prosodyStudio.recentScenarios.v1';
 export const LEGACY_STORAGE_KEY = 'speech-markup-v1';
 
 export const DEFAULT_PROVIDER_PREFERENCES: ProviderPreferences = {
@@ -218,3 +219,39 @@ export function saveThemePreference(isDark: boolean): void {
     // ignore
   }
 }
+
+const MAX_RECENT_SCENARIOS = 12;
+
+export function loadRecentScenarios(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_SCENARIOS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .slice(0, MAX_RECENT_SCENARIOS);
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function recordRecentScenario(scenario: string): string[] {
+  const clean = scenario.trim();
+  const existing = loadRecentScenarios();
+  if (!clean) return existing;
+  const normalized = clean.toLowerCase();
+  const next = [clean, ...existing.filter((item) => item.toLowerCase() !== normalized)].slice(
+    0,
+    MAX_RECENT_SCENARIOS
+  );
+  try {
+    localStorage.setItem(RECENT_SCENARIOS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+

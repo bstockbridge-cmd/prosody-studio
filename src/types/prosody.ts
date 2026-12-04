@@ -12,6 +12,28 @@ export type SttProvider = 'auto' | 'groq' | 'gemini';
 export type VideoImportProvider = 'auto' | 'apify' | 'groq' | 'gemini';
 export type AnyProviderOption = 'auto' | 'groq' | 'gemini' | 'apify';
 
+export type PracticeScriptMode = 'casual' | 'business';
+export type PracticeScriptFocus = 'balanced' | 'connected' | 'intonation' | 'stress';
+export type PracticeScriptLength = 'short' | 'medium' | 'long';
+
+export interface PracticeScriptRequestOptions {
+  mode: PracticeScriptMode;
+  focus: PracticeScriptFocus;
+  length: PracticeScriptLength;
+  topic?: string;
+}
+
+export interface GeneratedScriptBrief {
+  title: string;
+  scenario: string;
+  coachingTip: string;
+  mode: PracticeScriptMode;
+  focus: PracticeScriptFocus;
+  length: PracticeScriptLength;
+  topic?: string;
+  modelUsed?: string;
+}
+
 export interface ProviderHealth {
   groqConfigured: boolean;
   geminiConfigured: boolean;
@@ -78,6 +100,10 @@ export interface MarkupSnapshot {
   wordPacings: number[];
   spaceIntonations: number[];
   spacePacings: number[];
+  inputText?: string;
+  parsedChunks?: ParsedChunk[];
+  totalWords?: number;
+  activeTedTalk?: ActiveVideoData | null;
 }
 
 export type ScriptSourceType = 'manual' | 'youtube' | 'ted' | 'drill';

@@ -12,7 +12,7 @@ import util from "util";
 import fs from "fs";
 import crypto from "crypto";
 import Groq, { toFile } from "groq-sdk";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, Type } from "@google/genai";
 import TextToIpa from "text-to-ipa";
 
 const execAsync = util.promisify(exec);
@@ -497,20 +497,26 @@ const ALLOWED_TEXT_MODELS = [
 const GEMINI_TEXT_MODELS = Array.from(
   new Set([
     ...(process.env.GEMINI_MODEL?.trim() ? [process.env.GEMINI_MODEL.trim()] : []),
-    "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
     "gemini-3.1-flash-lite",
   ])
 );
 
 const GEMINI_STT_PLAIN_MODELS = [
   "gemini-3.5-transcribe",
-  "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
+  "gemini-4-hydrogen",
+  "gemini-3.1-flash-lite",
 ] as const;
 
 const GEMINI_COOLDOWN_MS = 45_000;
 const geminiCooldownUntil = new Map<string, number>();
+
+function sanitizeGeminiConfigForModel(model: string, config?: Record<string, any>): Record<string, any> | undefined {
+  if (!config) return undefined;
+  if (!model.startsWith("gemini-4-")) return config;
+  const { temperature: _t, topP: _p, topK: _k, candidateCount: _c, ...rest } = config;
+  return Object.keys(rest).length > 0 ? rest : undefined;
+}
 
 async function runGeminiGenerateContent(opts: {
   models: readonly string[];
@@ -522,7 +528,14 @@ async function runGeminiGenerateContent(opts: {
     throw new Error("GEMINI_API_KEY is not configured on the server.");
   }
 
-  const ai = new GoogleGenAI({ apiKey: geminiKey });
+  const ai = new GoogleGenAI({
+    apiKey: geminiKey,
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
   const now = Date.now();
   const ready = opts.models.filter((m) => (geminiCooldownUntil.get(m) ?? 0) <= now);
   const candidates = ready.length > 0 ? ready : [...opts.models];
@@ -530,10 +543,11 @@ async function runGeminiGenerateContent(opts: {
   let lastError: any = null;
   for (const model of candidates) {
     try {
+      const modelConfig = sanitizeGeminiConfigForModel(model, opts.config);
       const response = await ai.models.generateContent({
         model,
         contents: opts.contents,
-        ...(opts.config ? { config: opts.config } : {}),
+        ...(modelConfig ? { config: modelConfig } : {}),
       });
       const text = stripThinkTags(response.text || "");
       if (text) {
@@ -558,7 +572,7 @@ async function runGeminiGenerateContent(opts: {
     }
   }
 
-  throw lastError || new Error("All Gemini 3.x models failed.");
+  throw lastError || new Error("All Gemini models failed.");
 }
 
 function stripThinkTags(raw: string): string {
@@ -602,6 +616,7 @@ async function runTextPrompt(opts: {
   userPrompt: string;
   temperature?: number;
   jsonMode?: boolean;
+  responseSchema?: Record<string, any>;
   maxTokens?: number;
   provider?: AiProvider;
 }): Promise<{ content: string; modelUsed: string }> {
@@ -654,16 +669,16 @@ async function runTextPrompt(opts: {
 
   if (provider !== "groq" && geminiKey) {
     try {
-      const combinedPrompt = opts.systemPrompt
-        ? `${opts.systemPrompt}\n\n${opts.userPrompt}`
-        : opts.userPrompt;
+      const geminiConfig: Record<string, any> = {
+        temperature: opts.temperature ?? 0.2,
+        ...(opts.systemPrompt ? { systemInstruction: opts.systemPrompt } : {}),
+        ...(opts.jsonMode ? { responseMimeType: "application/json" } : {}),
+        ...(opts.responseSchema ? { responseSchema: opts.responseSchema } : {}),
+      };
       const { text, modelUsed } = await runGeminiGenerateContent({
         models: GEMINI_TEXT_MODELS,
-        contents: combinedPrompt,
-        config: {
-          temperature: opts.temperature ?? 0.2,
-          ...(opts.jsonMode ? { responseMimeType: "application/json" } : {}),
-        },
+        contents: opts.userPrompt,
+        config: geminiConfig,
       });
       return { content: text, modelUsed };
     } catch (err: any) {
@@ -1305,86 +1320,354 @@ Respond STRICTLY with valid JSON in this exact format:
     }
   });
 
-  // API Route for Connected Speech text generation
-  const PROFESSIONAL_SCENARIOS = [
-    "discussing progress on a software launch during a morning stand-up",
-    "reviewing quarterly sales metrics and revenue targets with the finance team",
-    "explaining a technical database migration issue to a non-technical stakeholder",
-    "negotiating delivery timelines with an international manufacturing partner",
-    "onboarding a remote team member and explaining company culture",
-    "pitching a creative marketing strategy for an upcoming social media campaign",
-    "asking a colleague for feedback on a design prototype before a major presentation",
-    "addressing a delay in shipping or service delivery with an apology and solution",
-    "organizing an off-site team-building dinner and discussing dietary needs",
-    "proposing cloud infrastructure optimizations to reduce monthly overhead",
-    "explaining user research findings and customer pain points to product managers",
-    "brainstorming ideas for a brand redesign during a collaborative workshop",
-    "handling a difficult support ticket with a high-profile corporate client",
-    "discussing professional development opportunities and goals with a mentor",
-    "coordinating conference booth logistics and travel arrangements for a trade show",
-    "revising a budget spreadsheet to allocate more resources to research and development"
-  ];
+  // API Route for Practice Script generation (grounded combinatorial variety + prosody focus)
+  type PracticeFocus = "balanced" | "connected" | "intonation" | "stress";
+  type PracticeLength = "short" | "medium" | "long";
 
-  const CREATIVE_SCENARIOS = [
-    "a traveler getting lost in Kyoto while looking for a hidden ramen shop",
-    "a funny conversation at a coffee shop about a cat that knows how to open doors",
-    "explaining a futuristic tech gadget that translates dog barks into human speech",
-    "recommending a popular sci-fi TV show or a Marvel movie to a skeptical friend",
-    "recounting a hilarious mishap during a white-water rafting trip",
-    "a casual debate about whether pineapple belongs on pizza",
-    "chatting about a famous pop star's surprise concert at a small local venue",
-    "giving humorous travel advice on how to survive a 14-hour long-haul flight",
-    "describing a retro-tech collection of old game consoles and VHS tapes",
-    "recounting a fun weekend backpacking trip in the mountains where it rained continuously",
-    "a lighthearted discussion about a conspiracy theory that birds are actually secret drones",
-    "planning a road trip along the coast with stops at bizarre roadside tourist traps",
-    "recommending a classic indie video game with an amazing ambient soundtrack",
-    "a playful debate on what superpowers would be the most useless in everyday life",
-    "sharing a funny story about trying to bake sourdough bread for the first time",
-    "explaining a quirky trend on social media that involves dancing with houseplants"
-  ];
+  const BUSINESS_DOMAINS = [
+    "a product roadmap trade-off ahead of a quarterly release",
+    "a client contract renewal where priorities have shifted",
+    "an executive update on quarterly metrics and retention trends",
+    "a candid post-mortem after a rollout or operational setback",
+    "a hiring debrief or mentoring check-in with a growing teammate",
+    "cross-functional alignment between product, design, and engineering",
+    "a budget pitch justifying a focused investment with clear ROI",
+    "new customer research findings that challenge an internal assumption",
+    "renegotiating vendor or partner delivery timelines under pressure",
+    "a job interview story about navigating ambiguity and ownership",
+    "introducing a simpler internal workflow to a busy operations team",
+    "a conference panel answer or keynote opening on industry shifts",
+  ] as const;
+
+  const BUSINESS_INTENTS = [
+    "reframe a recent setback into a calm, concrete recovery plan without sounding defensive",
+    "persuade a skeptical stakeholder to accept a smart scope trade-off",
+    "open with a sharp bottom-line recommendation before unpacking two supporting reasons",
+    "push back diplomatically on an unrealistic timeline while keeping strong trust",
+    "contrast an outdated team assumption with what customers actually did",
+    "align a stretched team around one clear priority for the next two weeks",
+    "translate a nuanced operational bottleneck into plain, decision-ready language",
+    "close a discussion with crisp ownership, milestones, and accountability",
+  ] as const;
+
+  const CASUAL_DOMAINS = [
+    "an unexpected turning point during a trip or weekend getaway",
+    "discovering a memorable neighborhood café, bakery, or local market",
+    "cooking an ambitious meal from scratch or hosting friends for dinner",
+    "a book, film, documentary, or podcast that genuinely changed your outlook",
+    "picking up a new skill, sport, or creative hobby as an adult",
+    "a candid conversation with a friend or relative that stayed with you",
+    "changing a small daily habit or routine that surprisingly freed up energy",
+    "a live concert, gallery visit, or outdoor hike that beat expectations",
+    "comparing the pace and personality of two places you have spent time in",
+    "fixing, building, or restoring something yourself instead of replacing it",
+    "a relatable everyday observation about how people commute or stay connected",
+    "revisiting a familiar place after several years and noticing what changed",
+  ] as const;
+
+  const CASUAL_INTENTS = [
+    "tell a vivid, grounded story with a clear setup, turning point, and takeaway",
+    "give a genuine recommendation while explaining the specific detail that makes it worthwhile",
+    "contrast what you expected going in with what actually happened",
+    "reflect honestly on a small mistake that turned into a useful lesson",
+    "make a warm, thoughtful case for an everyday opinion people often overlook",
+    "describe a real sensory moment so the listener can picture being right there",
+    "compare two familiar choices and explain what finally changed your mind",
+    "answer a friend's question with practical, experience-backed advice",
+  ] as const;
+
+  const FOCUS_RUBRICS: Record<
+    PracticeFocus,
+    { label: string; writingGuidance: string; coachingFocus: string }
+  > = {
+    balanced: {
+      label: "Balanced Prosody",
+      writingGuidance:
+        "Craft natural, articulate spoken English that balances clear thought groups, contrastive emphasis on key words, varied vocal melody (including at least one natural question or rising list), and effortless word flow.",
+      coachingFocus: "natural phrasing, clear emphasis on key ideas, and varied vocal melody",
+    },
+    connected: {
+      label: "Connected Speech",
+      writingGuidance: `Write completely natural, fluent spoken English that organically gives the speaker smooth word-boundary linking opportunities WITHOUT ever distorting grammar or meaning:
+- Favor flowing conversational phrasing where words ending in a pronounced consonant sound naturally meet vowel-initial function or content words (C->V linking), and where words ending in rounded vowels (/u:, oʊ, aʊ/) or high front vowels (/i:, eɪ, aɪ, ɔɪ/) naturally glide into a following vowel (/w/ or /j/ linking).
+- Choose ONLY words and phrasal verbs that genuinely belong to this exact topic. Never force stock phrases or twist sentence grammar just to insert a link—naturalness and idiomatic fluency always come first.`,
+      coachingFocus: "smooth consonant-to-vowel linking and gentle /w/ or /j/ glides across word boundaries",
+    },
+    intonation: {
+      label: "Intonation & Pitch",
+      writingGuidance: `Write natural spoken English engineered for expressive pitch contour and vocal melody:
+- Include at least one natural three-item list (rising pitch on early items, falling on the final item).
+- Include at least one genuine clarifying or rhetorical question (natural rising yes/no or falling WH-question contour).
+- Use clear setup-and-payoff clauses ("At first...", "Once we looked closer...") and decisive falling conclusions.
+- Vary sentence lengths deliberately so the speaker shifts cleanly between curiosity, openness, and certainty.`,
+      coachingFocus: "rising-falling list melody, genuine question inflection, and grounded downward endings",
+    },
+    stress: {
+      label: "Stress & Pacing",
+      writingGuidance: `Write punchy, high-clarity spoken English built for strong nuclear stress and persuasive pacing:
+- Include natural contrastive pairs ("not X, but Y", "before vs. now", "fast vs. sustainable") that invite crisp primary word stress.
+- Use concrete verbs and vivid specifics instead of vague filler words.
+- Build natural breath-group pause points right before key turns, numbers, or takeaways so the speaker can land important words with weight.`,
+      coachingFocus: "contrastive word stress, crisp pauses before key takeaways, and deliberate tempo shifts",
+    },
+  };
+
+  const LENGTH_SPECS: Record<
+    PracticeLength,
+    { label: string; chunkRange: string; wordRange: string; perChunkWords: string }
+  > = {
+    short: {
+      label: "Short",
+      chunkRange: "2 to 3",
+      wordRange: "65 to 85",
+      perChunkWords: "25 to 35",
+    },
+    medium: {
+      label: "Medium",
+      chunkRange: "4 to 5",
+      wordRange: "125 to 160",
+      perChunkWords: "25 to 38",
+    },
+    long: {
+      label: "Long",
+      chunkRange: "6 to 7",
+      wordRange: "210 to 255",
+      perChunkWords: "28 to 40",
+    },
+  };
+
+  const PRACTICE_SCRIPT_RESPONSE_SCHEMA = {
+    type: Type.OBJECT,
+    properties: {
+      title: {
+        type: Type.STRING,
+        description: "A concise 3 to 6 word title for the script.",
+      },
+      scenario: {
+        type: Type.STRING,
+        description: "A crisp 1-sentence summary of the specific real-world speaking situation.",
+      },
+      coachingTip: {
+        type: Type.STRING,
+        description: "One concrete, actionable 1-sentence delivery tip tailored to the requested prosody focus.",
+      },
+      chunks: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: "Bite-sized spoken paragraphs (1 to 2 sentences each) that form one cohesive monologue.",
+      },
+    },
+    required: ["title", "scenario", "coachingTip", "chunks"],
+  };
+
+  const recentSeedKeys: string[] = [];
+  const lastDomainByMode: Record<"casual" | "business", string> = { casual: "", business: "" };
+  const lastIntentByMode: Record<"casual" | "business", string> = { casual: "", business: "" };
+
+  function pickFreshScenarioSeed(mode: "casual" | "business"): { domain: string; intent: string; seedKey: string } {
+    const domains = mode === "business" ? BUSINESS_DOMAINS : CASUAL_DOMAINS;
+    const intents = mode === "business" ? BUSINESS_INTENTS : CASUAL_INTENTS;
+
+    const candidates: Array<{ domain: string; intent: string; seedKey: string }> = [];
+    for (const domain of domains) {
+      for (const intent of intents) {
+        const seedKey = `${mode}::${domain}::${intent}`;
+        if (!recentSeedKeys.includes(seedKey)) {
+          candidates.push({ domain, intent, seedKey });
+        }
+      }
+    }
+
+    const pool =
+      candidates.length > 0
+        ? candidates
+        : domains.flatMap((domain) =>
+            intents.map((intent) => ({ domain, intent, seedKey: `${mode}::${domain}::${intent}` }))
+          );
+
+    const diversePool = pool.filter(
+      (c) => c.domain !== lastDomainByMode[mode] && c.intent !== lastIntentByMode[mode]
+    );
+    const activePool = diversePool.length > 0 ? diversePool : pool;
+    const chosen = activePool[Math.floor(Math.random() * activePool.length)];
+
+    recentSeedKeys.push(chosen.seedKey);
+    if (recentSeedKeys.length > 28) recentSeedKeys.shift();
+    lastDomainByMode[mode] = chosen.domain;
+    lastIntentByMode[mode] = chosen.intent;
+
+    return chosen;
+  }
+
+  function normalizePracticeFocus(raw: unknown): PracticeFocus {
+    if (raw === "connected" || raw === "intonation" || raw === "stress" || raw === "balanced") {
+      return raw;
+    }
+    return "balanced";
+  }
+
+  function normalizePracticeLength(raw: unknown): PracticeLength {
+    if (raw === "short" || raw === "medium" || raw === "long") {
+      return raw;
+    }
+    return "medium";
+  }
 
   const handleGenerateConnectedSpeech = async (req: express.Request, res: express.Response) => {
     try {
-      const groqKey = process.env.GROQ_API_KEY;
-      const geminiKey = process.env.GEMINI_API_KEY;
+      const groqKey = process.env.GROQ_API_KEY?.trim();
+      const geminiKey = process.env.GEMINI_API_KEY?.trim();
 
       if (!groqKey && !geminiKey) {
-        return res.status(500).json({ error: "API key is missing. Please configure GROQ_API_KEY or GEMINI_API_KEY in the Settings menu." });
+        return res
+          .status(500)
+          .json({ error: "API key is missing. Please configure GROQ_API_KEY or GEMINI_API_KEY." });
       }
 
       const requestedMode = req.body?.mode;
-      let isProfessional = Math.random() < 0.5;
-      if (requestedMode === 'casual') isProfessional = false;
-      if (requestedMode === 'business') isProfessional = true;
+      const mode: "casual" | "business" =
+        requestedMode === "casual" ? "casual" : requestedMode === "business" ? "business" : Math.random() < 0.5 ? "business" : "casual";
+      const isProfessional = mode === "business";
+      const focus = normalizePracticeFocus(req.body?.focus);
+      const length = normalizePracticeLength(req.body?.length);
+      const customTopic =
+        typeof req.body?.topic === "string" ? req.body.topic.trim().slice(0, 140) : "";
+      const recentScenarios = Array.isArray(req.body?.recentScenarios)
+        ? req.body.recentScenarios
+            .filter((s: unknown): s is string => typeof s === "string" && s.trim().length > 0)
+            .slice(0, 12)
+        : [];
 
-      const SCENARIOS = isProfessional ? PROFESSIONAL_SCENARIOS : CREATIVE_SCENARIOS;
-      const randomScenario = SCENARIOS[Math.floor(Math.random() * SCENARIOS.length)];
+      const focusSpec = FOCUS_RUBRICS[focus];
+      const lengthSpec = LENGTH_SPECS[length];
+      const seed = customTopic ? null : pickFreshScenarioSeed(mode);
 
-      const prompt = `Generate 3 short, bite-sized practice chunks (1-2 sentences each, separated by blank lines, ~20-30 words per chunk) that form a cohesive mini-monologue for English pronunciation practice.
-The scenario/topic should be: "${randomScenario}".
+      const systemPrompt = `You are an elite executive speech coach and dialogue writer creating realistic, intelligent spoken English practice scripts.
 
-The chunks must contain natural opportunities for connected speech:
-- Consonant to vowel linking (e.g., 'aim to', 'go over', 'finish by', 'keep it')
-- Linking /w/ sounds (between words like 'go out', 'who is', 'blue ink', 'you are')
-- Linking /j/ sounds (between words like 'my office', 'three o'clock', 'she asks', 'day in')
+CORE QUALITY STANDARDS:
+1. Sense & Naturalness First: Every single sentence must sound like something a sharp, articulate real person would genuinely say aloud. Never write surreal, silly, gimmicky, or awkward word-salad phrasing.
+2. Written for the Ear: Use natural spoken rhythm, real contractions (we're, didn't, it's, that's), and clean conversational or executive phrasing—never stiff essay prose or corporate buzzword soup.
+3. Cohesive Narrative Arc: Build one unified mini-monologue with a grounded opening context, a concrete middle detail or turning point, and a natural spoken closing. Every chunk must flow logically from the previous chunk.
+4. Strict Anti-Cliché Ban: Never use tired openers or filler like "In today's fast-paced world", "Let's dive in", "At the end of the day", "Game-changer", "Picture this", "Imagine this", "I'm going out to meet a potential client", or "Can I make an appointment".
+5. Clean Chunking: Return ${lengthSpec.chunkRange} bite-sized spoken chunks (${lengthSpec.perChunkWords} words each, totaling roughly ${lengthSpec.wordRange} words). Do not include chunk numbers, labels, bullet points, stage directions, brackets, or markdown formatting inside the chunks.
+6. Read-Aloud Grammar Check: Mentally read every sentence aloud before outputting JSON to verify 100% clean, idiomatic English grammar with zero missing words, fused clauses, or awkward phrasing.
 
-CRITICAL STYLE RULES:
-1. Do NOT start with cliché or overused phrases like "I'm going out to meet a potential client" or "Can I make an appointment". Use unique, fresh, and varied sentence starters.
-2. The tone should match the scenario: if professional (${isProfessional ? 'Yes' : 'No'}), keep it realistic for business; if creative/casual (${!isProfessional ? 'Yes' : 'No'}), make it engaging, lively, humorous, or cozy depending on the topic.
-3. Separate the chunks with blank lines (\n\n) and return ONLY the text, with absolutely no extra formatting, numbering, introduction, markdown, quotes, or commentary.`;
+Respond STRICTLY with valid JSON matching this schema:
+{
+  "title": "<concise 3-6 word title>",
+  "scenario": "<crisp 1-sentence description of the specific speaking situation>",
+  "coachingTip": "<one concrete, actionable 1-sentence delivery cue focused on ${focusSpec.coachingFocus}>",
+  "chunks": ["<chunk 1>", "<chunk 2>", "..."]
+}`;
+
+      const scenarioInstruction = customTopic
+        ? `CUSTOM USER TOPIC (center the entire script authentically on this): "${customTopic}".
+Tone & Register: ${
+            isProfessional
+              ? "Business / Professional — polished, grounded, and credible for a workplace meeting, presentation, or client conversation."
+              : "Casual / Conversational — warm, engaging, and natural as if speaking to a friend or small group."
+          }`
+        : `GROUNDED SCENARIO DIRECTION:
+- Register: ${
+            isProfessional
+              ? "Business / Professional — realistic workplace communication, crisp and credible."
+              : "Casual / Everyday — warm, relatable, engaging human conversation (no sci-fi gimmicks or absurd plots)."
+          }
+- Domain: ${seed!.domain}
+- Communicative Goal: ${seed!.intent}
+Invent one fresh, specific, believable real-world situation within this direction (give it a concrete detail so it feels lived-in, not generic).`;
+
+      const avoidanceBlock =
+        recentScenarios.length > 0
+          ? `\nRECENTLY GENERATED SCENARIOS (DO NOT repeat, recycle, or closely echo any of these topics, settings, or phrasings):\n${recentScenarios
+              .map((s, i) => `${i + 1}. ${s}`)
+              .join("\n")}`
+          : "";
+
+      const userPrompt = `${scenarioInstruction}
+
+PROSODY FOCUS — ${focusSpec.label.toUpperCase()}:
+${focusSpec.writingGuidance}
+
+TARGET LENGTH — ${lengthSpec.label.toUpperCase()}:
+Write ${lengthSpec.chunkRange} cohesive chunks (${lengthSpec.perChunkWords} words per chunk, ~${lengthSpec.wordRange} words total).${avoidanceBlock}`;
 
       const { content, modelUsed } = await runTextPrompt({
-        userPrompt: prompt,
-        temperature: 0.7,
+        systemPrompt,
+        userPrompt,
+        temperature: 0.75,
+        jsonMode: true,
+        responseSchema: PRACTICE_SCRIPT_RESPONSE_SCHEMA,
         maxTokens: 4096,
         provider: normalizeProvider(req.body?.provider),
       });
 
-      res.json({ text: content, scenario: randomScenario, isProfessional, modelUsed });
+      const parsed = extractJson<{
+        title?: string;
+        scenario?: string;
+        coachingTip?: string;
+        chunks?: string[];
+        script?: string;
+      }>(content);
+
+      const normalizeChunkText = (raw: string) =>
+        raw
+          .replace(/^\s*(?:chunk\s*\d+[:.)\-]\s*|\d+[.)]\s*|[-*•]\s*)/i, "")
+          .replace(/\*\*/g, "")
+          .replace(/[\u2018\u2019\u201A\u201B\u02BC]/g, "'")
+          .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+          .replace(/[\u2010\u2011\u2012]/g, "-")
+          .replace(/([A-Za-z0-9])([—–]+)(?=[A-Za-z0-9])/g, "$1$2 ")
+          .replace(/\u00a0/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+
+      let chunks: string[] = [];
+      if (Array.isArray(parsed.chunks)) {
+        chunks = parsed.chunks
+          .map((c) => normalizeChunkText(String(c || "")))
+          .filter((c) => c.length > 0);
+      } else if (typeof parsed.script === "string" && parsed.script.trim()) {
+        chunks = parsed.script
+          .split(/\n{2,}/)
+          .map((c) => normalizeChunkText(c))
+          .filter(Boolean);
+      }
+
+      if (chunks.length === 0) {
+        throw new Error("Model returned an empty practice script. Please try again.");
+      }
+
+      const text = chunks.join("\n\n");
+      const title =
+        typeof parsed.title === "string" && parsed.title.trim()
+          ? parsed.title.trim().replace(/^["']|["']$/g, "")
+          : customTopic
+            ? `${isProfessional ? "Business" : "Casual"}: ${customTopic.slice(0, 36)}`
+            : `${isProfessional ? "Business" : "Casual"} ${focusSpec.label}`;
+      const scenario =
+        typeof parsed.scenario === "string" && parsed.scenario.trim()
+          ? parsed.scenario.trim()
+          : customTopic || (seed ? `${seed.domain} (${seed.intent})` : focusSpec.label);
+      const coachingTip =
+        typeof parsed.coachingTip === "string" && parsed.coachingTip.trim()
+          ? parsed.coachingTip.trim()
+          : `Focus on ${focusSpec.coachingFocus} as you read each chunk aloud.`;
+
+      res.json({
+        text,
+        title,
+        scenario,
+        coachingTip,
+        mode,
+        focus,
+        length,
+        isProfessional,
+        modelUsed,
+      });
     } catch (error: any) {
-      console.error("Error generating text:", error);
-      res.status(500).json({ error: error.message || "Failed to generate text." });
+      console.error("Error generating practice script:", error);
+      res.status(500).json({ error: error.message || "Failed to generate practice script." });
     }
   };
 

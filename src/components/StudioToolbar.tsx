@@ -213,7 +213,7 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
                 type="button"
                 onClick={onUndo}
                 disabled={!canUndo}
-                title="Undo last mark change (Ctrl+Z)"
+                title="Undo last change (Ctrl+Z)"
                 className="p-1.5 rounded-lg text-gray-700 dark:text-gray-200 hover:bg-white dark:hover:bg-white/10 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-not-allowed"
               >
                 <Undo2 className="w-3.5 h-3.5" />

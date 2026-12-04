@@ -29,6 +29,12 @@ export const BOLD_LABELS = [
   'What we did differently:',
 ];
 
+function splitWordJoiningPunctuation(text: string): string {
+  return text
+    .replace(/([A-Za-z0-9])([—–]+|--+|\.{2,}|…)(?=[A-Za-z0-9])/g, '$1$2 ')
+    .replace(/([A-Za-z])\/(?=[A-Za-z])/g, '$1/ ');
+}
+
 export function doParse(text: string): { chunks: ParsedChunk[]; count: number } {
   const normalizedText = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const rawLines = normalizedText.split('\n');
@@ -43,7 +49,9 @@ export function doParse(text: string): { chunks: ParsedChunk[]; count: number } 
   const chunks: ParsedChunk[] = [];
 
   const pushWords = (lineText: string) => {
-    const rawWords = lineText.trim().split(/\s+/).filter((w) => w.length > 0);
+    const rawWords = splitWordJoiningPunctuation(lineText.trim())
+      .split(/\s+/)
+      .filter((w) => w.length > 0);
     if (rawWords.length === 0) return;
     const chunkWords = rawWords.map((w, idx) => {
       const isLastInChunk = idx === rawWords.length - 1;
@@ -114,7 +122,7 @@ export function autoAnnotateConnectedSpeech(text: string, chunksInput?: ParsedCh
 
     if (curr.isLastInChunk) continue;
     const currRaw = curr.text;
-    if (/[.!?;:]/.test(currRaw)) continue;
+    if (/[.!?;:—–]/.test(currRaw)) continue;
 
     const cleanCurr = currRaw.toLowerCase().replace(/[^a-z]/g, '');
     const cleanNext = next.text.toLowerCase().replace(/[^a-z]/g, '');
@@ -508,8 +516,75 @@ export function applySmartCorrection(text: string, original: string, replacement
 const STRICT_FILLERS = new Set(['um', 'uh', 'umm', 'uhh', 'er', 'ah', 'hmm', 'erm']);
 const CONTEXT_FILLERS = new Set(['like', 'basically', 'literally', 'actually']);
 
+const NUMBER_WORD_EQUIVALENTS: Record<string, string> = {
+  zero: '0',
+  one: '1',
+  two: '2',
+  three: '3',
+  four: '4',
+  five: '5',
+  six: '6',
+  seven: '7',
+  eight: '8',
+  nine: '9',
+  ten: '10',
+  eleven: '11',
+  twelve: '12',
+  thirteen: '13',
+  fourteen: '14',
+  fifteen: '15',
+  sixteen: '16',
+  seventeen: '17',
+  eighteen: '18',
+  nineteen: '19',
+  twenty: '20',
+  thirty: '30',
+  forty: '40',
+  fifty: '50',
+  sixty: '60',
+  seventy: '70',
+  eighty: '80',
+  ninety: '90',
+  first: '1st',
+  second: '2nd',
+  third: '3rd',
+  fourth: '4th',
+  fifth: '5th',
+  sixth: '6th',
+  seventh: '7th',
+  eighth: '8th',
+  ninth: '9th',
+  tenth: '10th',
+};
+
 function normalizeToken(word: string): string {
-  return word.toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '').replace(/'/g, '');
+  let s = word
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u201A\u201B\u02BC\u2032`´]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2212]/g, '-');
+
+  // Remove thousands separators inside numbers (e.g. 250,000 -> 250000)
+  while (/(\d),(\d)/.test(s)) {
+    s = s.replace(/(\d),(\d)/g, '$1$2');
+  }
+
+  // Normalize trailing % on numbers so "12%" matches "twelve percent" / "12 percent"
+  s = s.replace(/(\d)%/g, '$1percent');
+
+  const clean = s
+    .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '')
+    .replace(/['-]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+
+  if (!clean) return '';
+  return NUMBER_WORD_EQUIVALENTS[clean] ?? clean;
+}
+
+function tokensMatchCompound(single: string, part1: string, part2: string): boolean {
+  return part1.length > 0 && part2.length > 0 && single === part1 + part2;
 }
 
 export function analyzeDeliveryTake(
@@ -521,23 +596,30 @@ export function analyzeDeliveryTake(
   },
   fallbackDurationSec: number
 ): TakeAnalysisResult {
-  const rawRefTokens = referenceText
-    .replace(/\r\n/g, '\n')
+  const rawRefTokens = splitWordJoiningPunctuation(referenceText.replace(/\r\n/g, '\n'))
     .split(/\s+/)
     .filter(Boolean)
     .filter((t) => !BOLD_LABELS.includes(t));
 
-  const refTokens = rawRefTokens.map((raw) => ({
-    raw,
-    norm: normalizeToken(raw),
-  })).filter((t) => t.norm.length > 0);
+  const refTokens = rawRefTokens
+    .map((raw) => ({
+      raw,
+      norm: normalizeToken(raw),
+    }))
+    .filter((t) => t.norm.length > 0);
 
-  const spokenWordsSource = Array.isArray(whisperPayload.words) && whisperPayload.words.length > 0
-    ? whisperPayload.words.map((w) => ({ raw: w.word.trim(), start: w.start, end: w.end }))
-    : (whisperPayload.text || '')
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((w) => ({ raw: w, start: undefined, end: undefined }));
+  const spokenWordsSource =
+    Array.isArray(whisperPayload.words) && whisperPayload.words.length > 0
+      ? whisperPayload.words.flatMap((w) => {
+          const parts = splitWordJoiningPunctuation((w.word || '').trim())
+            .split(/\s+/)
+            .filter(Boolean);
+          return parts.map((part) => ({ raw: part, start: w.start, end: w.end }));
+        })
+      : splitWordJoiningPunctuation(whisperPayload.text || '')
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((w) => ({ raw: w, start: undefined, end: undefined }));
 
   const spokenTokens = spokenWordsSource
     .map((w) => ({ ...w, norm: normalizeToken(w.raw) }))
@@ -553,21 +635,52 @@ export function analyzeDeliveryTake(
     const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
     for (let i = m - 1; i >= 0; i--) {
       for (let j = n - 1; j >= 0; j--) {
+        let best = Math.max(dp[i + 1][j], dp[i][j + 1]);
         if (refTokens[i].norm === spokenTokens[j].norm) {
-          dp[i][j] = 1 + dp[i + 1][j + 1];
-        } else {
-          dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+          best = Math.max(best, 1 + dp[i + 1][j + 1]);
         }
+        if (
+          j + 1 < n &&
+          tokensMatchCompound(refTokens[i].norm, spokenTokens[j].norm, spokenTokens[j + 1].norm)
+        ) {
+          best = Math.max(best, 1 + dp[i + 1][j + 2]);
+        }
+        if (
+          i + 1 < m &&
+          tokensMatchCompound(spokenTokens[j].norm, refTokens[i].norm, refTokens[i + 1].norm)
+        ) {
+          best = Math.max(best, 2 + dp[i + 2][j + 1]);
+        }
+        dp[i][j] = best;
       }
     }
 
     let i = 0;
     let j = 0;
     while (i < m && j < n) {
-      if (refTokens[i].norm === spokenTokens[j].norm) {
+      if (refTokens[i].norm === spokenTokens[j].norm && dp[i][j] === 1 + dp[i + 1][j + 1]) {
         diffTokens.push({ word: refTokens[i].raw, status: 'match' });
         matchedCount++;
         i++;
+        j++;
+      } else if (
+        j + 1 < n &&
+        tokensMatchCompound(refTokens[i].norm, spokenTokens[j].norm, spokenTokens[j + 1].norm) &&
+        dp[i][j] === 1 + dp[i + 1][j + 2]
+      ) {
+        diffTokens.push({ word: refTokens[i].raw, status: 'match' });
+        matchedCount++;
+        i++;
+        j += 2;
+      } else if (
+        i + 1 < m &&
+        tokensMatchCompound(spokenTokens[j].norm, refTokens[i].norm, refTokens[i + 1].norm) &&
+        dp[i][j] === 2 + dp[i + 2][j + 1]
+      ) {
+        diffTokens.push({ word: refTokens[i].raw, status: 'match' });
+        diffTokens.push({ word: refTokens[i + 1].raw, status: 'match' });
+        matchedCount += 2;
+        i += 2;
         j++;
       } else if (dp[i + 1][j] >= dp[i][j + 1]) {
         diffTokens.push({ word: refTokens[i].raw, status: 'missed' });
@@ -600,9 +713,31 @@ export function analyzeDeliveryTake(
     let j = 0;
     for (let i = 0; i < m; i++) {
       let foundAt = -1;
+      let matchSpanSpoken = 1;
+      let matchSpanRef = 1;
       for (let k = j; k < Math.min(n, j + 8); k++) {
         if (refTokens[i].norm === spokenTokens[k].norm) {
           foundAt = k;
+          matchSpanSpoken = 1;
+          matchSpanRef = 1;
+          break;
+        }
+        if (
+          k + 1 < n &&
+          tokensMatchCompound(refTokens[i].norm, spokenTokens[k].norm, spokenTokens[k + 1].norm)
+        ) {
+          foundAt = k;
+          matchSpanSpoken = 2;
+          matchSpanRef = 1;
+          break;
+        }
+        if (
+          i + 1 < m &&
+          tokensMatchCompound(spokenTokens[k].norm, refTokens[i].norm, refTokens[i + 1].norm)
+        ) {
+          foundAt = k;
+          matchSpanSpoken = 1;
+          matchSpanRef = 2;
           break;
         }
       }
@@ -618,7 +753,12 @@ export function analyzeDeliveryTake(
         }
         diffTokens.push({ word: refTokens[i].raw, status: 'match' });
         matchedCount++;
-        j++;
+        if (matchSpanRef === 2) {
+          diffTokens.push({ word: refTokens[i + 1].raw, status: 'match' });
+          matchedCount++;
+          i++;
+        }
+        j += matchSpanSpoken;
       } else {
         diffTokens.push({ word: refTokens[i].raw, status: 'missed' });
       }
